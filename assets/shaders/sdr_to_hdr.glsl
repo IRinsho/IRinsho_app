@@ -1,13 +1,12 @@
-// SDR to HDR Inverse Tone-Mapping (Crisp Highlight Expansion) for libmpv
+// SDR to HDR Perceptual Punch Shader (Zero-Dimming, Bright Highlight Expansion) for libmpv
 //!HOOK MAIN
 //!BIND HOOKED
-//!DESC SDR-to-HDR (Highlight Expand + Micro Contrast)
+//!DESC SDR-to-HDR (Luminous Highlight Expansion + Crisp Contrast)
 
-// Peak ratio controlled gently via libmpv target-peak / eq properties.
-#define HIGHLIGHT_START 0.56
-#define HIGHLIGHT_BOOST 0.28
-#define SHADOW_DEPTH 0.06
-#define GAMUT_SAT 1.12
+#define MID_LIFT 0.08
+#define HIGHLIGHT_BOOST 0.34
+#define SHADOW_CLARITY 0.04
+#define GAMUT_SAT 1.15
 
 float luma(vec3 c) {
     return dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -16,23 +15,26 @@ float luma(vec3 c) {
 vec4 hook() {
     vec4 center = HOOKED_tex(HOOKED_pos);
     vec3 c = clamp(center.rgb, 0.0, 1.0);
-
-    // Subtle S-curve micro-contrast so dark scenes stay deep and crisp
     float y = luma(c);
-    float shadowMask = 1.0 - smoothstep(0.0, 0.35, y);
-    vec3 lin = max(c - vec3(shadowMask * SHADOW_DEPTH * y), 0.0);
 
-    // Inverse tone-mapping curve on upper midtones / highlights for HDR punch
-    float hiMask = smoothstep(HIGHLIGHT_START, 1.0, y);
-    float gain = 1.0 + hiMask * hiMask * HIGHLIGHT_BOOST;
-    vec3 hdr = lin * gain;
+    // 1. Keep shadows clear (never crush or dim dark scenes)
+    float shadowMask = 1.0 - smoothstep(0.02, 0.32, y);
+    vec3 boosted = c + vec3(shadowMask * SHADOW_CLARITY * smoothstep(0.0, 0.08, y));
 
-    // Gentle soft shoulder to avoid harsh clipping while keeping specular sparkle
-    hdr = hdr / (vec3(1.0) + max(hdr - vec3(0.92), 0.0) * 0.45);
+    // 2. Lift midtones slightly for perceived HDR brightness on mobile screens
+    float midMask = sin(clamp(y, 0.0, 1.0) * 3.14159265);
+    boosted *= (1.0 + midMask * MID_LIFT);
 
-    // Mild gamut / saturation expansion mimicking BT.2020 HDR vibrancy
-    float yOut = luma(hdr);
-    hdr = mix(vec3(yOut), hdr, GAMUT_SAT);
+    // 3. Strong specular highlight expansion (lights, sky, effects pop brightly)
+    float hiMask = smoothstep(0.50, 0.98, y);
+    boosted *= (1.0 + hiMask * HIGHLIGHT_BOOST);
 
-    return vec4(clamp(hdr, 0.0, 1.0), center.a);
+    // 4. Gentle HDR vibrancy expansion (natural skin tones preserved)
+    float yOut = luma(boosted);
+    boosted = mix(vec3(yOut), boosted, GAMUT_SAT);
+
+    // 5. Soft highlight roll-off near 1.0 to avoid harsh white clipping
+    boosted = boosted / (vec3(1.0) + max(boosted - vec3(0.95), 0.0) * 0.25);
+
+    return vec4(clamp(boosted, 0.0, 1.0), center.a);
 }

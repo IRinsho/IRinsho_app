@@ -20,8 +20,10 @@ class AppSettings extends ChangeNotifier {
   static const _kDandanAppSecret = 'ir_dandan_app_secret';
   static const _kCustomSourceUrl = 'ir_custom_source_url';
 
-  // Anime4K 超分档位（5档：0=关闭, 1=细节复原·快速, 2=细节复原·高质量, 3=强化细节复原·快速, 4=强化细节复原·高质量）
+  // Anime4K 超分档位（5档）+ 双阶段管线（参考图：首段处理 + 后续处理）
   static const _kAnimeSrTier = 'ir_anime_sr_tier';
+  static const _kAnimeFirstPass = 'ir_anime_first_pass'; // 0=线条修复, 1=柔和修复, 2=放大降噪
+  static const _kAnimeSecondPass = 'ir_anime_second_pass'; // 0=Very Large 2x → Medium 2x, 1=Very Large 2x → 线条修复 → Medium 2x
   // SDR 转 HDR 转换档位（4档：0=关闭, 1=低·500 nit, 2=中·750 nit, 3=高·1000 nit）
   static const _kSdrToHdrTier = 'ir_sdr_to_hdr_tier';
 
@@ -57,6 +59,8 @@ class AppSettings extends ChangeNotifier {
   String _dandanAppSecret = '';
   String _customSourceUrl = '';
   int _animeSrTier = 1;
+  int _animeFirstPass = 0; // 默认：线条修复
+  int _animeSecondPass = 1; // 默认：Very Large 2× → 线条修复 → Medium 2×
   int _sdrToHdrTier = 0;
 
   double _subFontSize = 44.0;
@@ -89,6 +93,8 @@ class AppSettings extends ChangeNotifier {
   String get dandanAppSecret => _dandanAppSecret;
   String get customSourceUrl => _customSourceUrl;
   int get animeSrTier => _animeSrTier;
+  int get animeFirstPass => _animeFirstPass;
+  int get animeSecondPass => _animeSecondPass;
   int get sdrToHdrTier => _sdrToHdrTier;
 
   double get subFontSize => _subFontSize;
@@ -183,6 +189,8 @@ class AppSettings extends ChangeNotifier {
     _dandanAppSecret = prefs.getString(_kDandanAppSecret) ?? '';
     _customSourceUrl = prefs.getString(_kCustomSourceUrl) ?? '';
     _animeSrTier = (prefs.getInt(_kAnimeSrTier) ?? 1).clamp(0, 4);
+    _animeFirstPass = (prefs.getInt(_kAnimeFirstPass) ?? 0).clamp(0, 2);
+    _animeSecondPass = (prefs.getInt(_kAnimeSecondPass) ?? 1).clamp(0, 1);
     _sdrToHdrTier = (prefs.getInt(_kSdrToHdrTier) ?? 0).clamp(0, 3);
 
     _subFontSize = (prefs.getDouble(_kSubFontSize) ?? 44.0).clamp(24.0, 72.0);
@@ -325,6 +333,20 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kAnimeSrTier, _animeSrTier);
+  }
+
+  Future<void> setAnimeFirstPass(int pass) async {
+    _animeFirstPass = pass.clamp(0, 2);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_kAnimeFirstPass, _animeFirstPass);
+  }
+
+  Future<void> setAnimeSecondPass(int pass) async {
+    _animeSecondPass = pass.clamp(0, 1);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_kAnimeSecondPass, _animeSecondPass);
   }
 
   Future<void> setSdrToHdrTier(int tier) async {
