@@ -34,7 +34,7 @@ class IRinshoApp extends StatelessWidget {
       listenable: settings,
       builder: (context, _) {
         return MaterialApp(
-          title: 'IRinsho',
+          title: '琉璃映记',
           debugShowCheckedModeBanner: false,
           themeMode: settings.themeMode,
           theme: buildIrTheme(Brightness.light),

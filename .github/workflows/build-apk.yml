@@ -41,9 +41,10 @@ jobs:
             flutter create --platforms=android --org xyz.irinsho --project-name irinsho_app .
           fi
 
-      - name: Ensure network permission and URL queries in AndroidManifest
+      - name: Ensure network permission, app label and URL queries in AndroidManifest
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
+          sed -i 's/android:label="[^"]*"/android:label="琉璃映记"/' "$MANIFEST"
           if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
             sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' "$MANIFEST"
           fi
@@ -52,6 +53,75 @@ jobs:
           fi
           if ! grep -q "android.intent.action.VIEW" "$MANIFEST"; then
             sed -i 's|</manifest>|    <queries>\n        <intent>\n            <action android:name="android.intent.action.VIEW"/>\n            <data android:scheme="https"/>\n        </intent>\n    </queries>\n</manifest>|' "$MANIFEST"
+          fi
+
+      - name: Generate Android launcher icons from assets/icon/app_icon.png
+        run: |
+          if [ -f "assets/icon/app_icon.png" ]; then
+            python3 -m pip install --quiet pillow
+            python3 - << 'PY'
+          import os
+          from PIL import Image
+
+          src = Image.open("assets/icon/app_icon.png").convert("RGBA")
+          res_dir = "android/app/src/main/res"
+
+          # Standard legacy launcher icons
+          densities = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          for folder, size in densities.items():
+              out_dir = os.path.join(res_dir, folder)
+              os.makedirs(out_dir, exist_ok=True)
+              icon = src.resize((size, size), Image.Resampling.LANCZOS)
+              icon.save(os.path.join(out_dir, "ic_launcher.png"), "PNG", optimize=True)
+
+          # Adaptive icon (Android 8+) with deep obsidian background
+          fg_densities = {
+              "mipmap-mdpi": 108,
+              "mipmap-hdpi": 162,
+              "mipmap-xhdpi": 216,
+              "mipmap-xxhdpi": 324,
+              "mipmap-xxxhdpi": 432,
+          }
+          for folder, size in fg_densities.items():
+              out_dir = os.path.join(res_dir, folder)
+              os.makedirs(out_dir, exist_ok=True)
+              canvas = Image.new("RGBA", (size, size), (11, 13, 23, 255))
+              inner = int(size * 0.78)
+              fg = src.resize((inner, inner), Image.Resampling.LANCZOS)
+              offset = (size - inner) // 2
+              canvas.paste(fg, (offset, offset), fg)
+              canvas.save(os.path.join(out_dir, "ic_launcher_foreground.png"), "PNG", optimize=True)
+
+          anydpi = os.path.join(res_dir, "mipmap-anydpi-v26")
+          os.makedirs(anydpi, exist_ok=True)
+          xml = '''<?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background"/>
+              <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+          </adaptive-icon>
+          '''
+          with open(os.path.join(anydpi, "ic_launcher.xml"), "w", encoding="utf-8") as f:
+              f.write(xml)
+          with open(os.path.join(anydpi, "ic_launcher_round.xml"), "w", encoding="utf-8") as f:
+              f.write(xml)
+
+          values_dir = os.path.join(res_dir, "values")
+          os.makedirs(values_dir, exist_ok=True)
+          colors_xml = '''<?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#0B0D17</color>
+          </resources>
+          '''
+          with open(os.path.join(values_dir, "ic_launcher_background.xml"), "w", encoding="utf-8") as f:
+              f.write(colors_xml)
+          print("Generated all Android launcher icons successfully.")
+          PY
           fi
 
       - name: Configure persistent release signing
@@ -161,7 +231,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
-          name: IRinsho App ${{ steps.ver.outputs.tag }}
+          name: 琉璃映记 LumiArk ${{ steps.ver.outputs.tag }}
           make_latest: "true"
           generate_release_notes: true
           overwrite_files: true
