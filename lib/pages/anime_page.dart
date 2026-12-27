@@ -428,61 +428,73 @@ class _AnimePageState extends State<AnimePage> {
                       ),
                     ),
                   ),
-                  Positioned(
-                    left: 20,
-                    right: 20,
-                    bottom: 14,
-                    child: Column(
-                      children: [
-                        MediaLogoTitle(
-                          tmdbApiKey: s.tmdbApiKey,
-                          title: heroTitle,
-                          preferMovie: heroEmby != null && !heroEmby.isSeries,
-                          maxHeight: 74,
-                          maxWidth: 260,
-                          alignment: Alignment.center,
-                          fallbackStyle: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 28,
-                            fontWeight: FontWeight.w800,
-                            shadows: [Shadow(color: Colors.black87, blurRadius: 12)],
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        if (heroEmby != null && heroEmby.genres.isNotEmpty)
-                          Wrap(
-                            spacing: 6,
-                            alignment: WrapAlignment.center,
-                            children: heroEmby.genres
-                                .take(3)
-                                .map(
-                                  (g) => Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: Colors.white.withValues(alpha: 0.16),
-                                      borderRadius: BorderRadius.circular(999),
+                      Positioned(
+                        left: 20,
+                        right: 20,
+                        bottom: 14,
+                        child: Column(
+                          children: [
+                            MediaLogoTitle(
+                              tmdbApiKey: s.tmdbApiKey,
+                              title: heroTitle,
+                              fallbackLogoUrl: heroEmby != null
+                                  ? EmbyService.resolveLogoUrl(s.embyServerUrl, heroEmby)
+                                  : null,
+                              preferMovie: heroEmby != null && !heroEmby.isSeries,
+                              maxHeight: 82,
+                              maxWidth: 270,
+                              alignment: Alignment.center,
+                              fallbackStyle: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 28,
+                                fontWeight: FontWeight.w800,
+                                shadows: [Shadow(color: Colors.black87, blurRadius: 12)],
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              alignment: WrapAlignment.center,
+                              children: [
+                                if (heroEmby != null)
+                                  for (final g in heroEmby.genres.take(3))
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withValues(alpha: 0.16),
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                      child: Text(g, style: const TextStyle(color: Colors.white, fontSize: 10.5)),
                                     ),
-                                    child: Text(g, style: const TextStyle(color: Colors.white, fontSize: 10.5)),
+                                if (heroEmby != null)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF3B82F6).withValues(alpha: 0.34),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(color: const Color(0xFF60A5FA).withValues(alpha: 0.5)),
+                                    ),
+                                    child: const Text('简介 / 详情 ›', style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700)),
                                   ),
-                                )
-                                .toList(),
-                          ),
-                        const SizedBox(height: 8),
-                        Text(
-                          heroOverview,
-                          maxLines: 2,
-                          textAlign: TextAlign.center,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.45),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              heroOverview.isNotEmpty ? heroOverview : '点击查看详情与分集列表',
+                              maxLines: 2,
+                              textAlign: TextAlign.center,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.45),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
-          ),
-        ),
         // 1. Bangumi 周历（每周单独一个集合，封面随机抽取当日新番）
         SliverToBoxAdapter(
           child: Padding(
@@ -598,6 +610,7 @@ class _AnimePageState extends State<AnimePage> {
                             episodeNumber: item.indexNumber > 0 ? item.indexNumber : null,
                             streamUrl: url,
                             backdropUrl: backdrop,
+                            fallbackLogoUrl: EmbyService.resolveLogoUrl(s.embyServerUrl, item),
                             specBadges: item.primarySource?.specBadges ?? const [],
                             settings: s,
                           ),
@@ -765,11 +778,27 @@ class _AnimePageState extends State<AnimePage> {
                                             child: Container(
                                               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
                                               decoration: BoxDecoration(
-                                                color: Colors.black.withValues(alpha: 0.7),
+                                                color: Colors.black.withValues(alpha: 0.72),
                                                 borderRadius: BorderRadius.circular(6),
                                               ),
                                               child: Text(
                                                 item.communityRating.toStringAsFixed(1),
+                                                style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),
+                                              ),
+                                            ),
+                                          ),
+                                        if (item.childCount > 0)
+                                          Positioned(
+                                            bottom: 6,
+                                            left: 6,
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: Colors.black.withValues(alpha: 0.72),
+                                                borderRadius: BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                '${item.childCount} 集',
                                                 style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),
                                               ),
                                             ),
@@ -1140,78 +1169,189 @@ class _BangumiWeekdayPageState extends State<_BangumiWeekdayPage> {
         itemBuilder: (_, i) {
           final a = widget.day.items[i];
           final ep = widget.watched[a.id] ?? 0;
-          return Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (a.imageUrl.isNotEmpty) Image.network(a.imageUrl, fit: BoxFit.cover),
-                const DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      stops: [0.4, 1.0],
-                      colors: [Colors.transparent, Color(0xE0000000)],
-                    ),
-                  ),
-                ),
-                Positioned(
-                  top: 8,
-                  left: 8,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                    decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.68), borderRadius: BorderRadius.circular(999)),
-                    child: Text(
-                      a.airDate.isNotEmpty ? '更新：${a.airDate}' : widget.day.label,
-                      style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  left: 10,
-                  right: 10,
-                  bottom: 10,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      MediaLogoTitle(
-                        tmdbApiKey: widget.settings.tmdbApiKey,
-                        title: a.displayName,
-                        altTitle: a.name,
-                        maxHeight: 34,
-                        maxWidth: 140,
-                        fallbackStyle: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700),
+          return GestureDetector(
+            onTap: () => _showBangumiDetailSheet(a, ep),
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (a.imageUrl.isNotEmpty) Image.network(a.imageUrl, fit: BoxFit.cover),
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: [0.4, 1.0],
+                        colors: [Colors.transparent, Color(0xE0000000)],
                       ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          Text(ep > 0 ? '看到第 $ep 集' : '未看', style: const TextStyle(color: Colors.white70, fontSize: 11)),
-                          const Spacer(),
-                          GestureDetector(
-                            onTap: () async {
-                              await widget.onUpdateWatched(a.id, ep + 1);
-                              setState(() {});
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(color: const Color(0xFF6B5BFF), borderRadius: BorderRadius.circular(999)),
-                              child: const Text('+1 集', style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700)),
+                    ),
+                  ),
+                  Positioned(
+                    top: 8,
+                    left: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.68), borderRadius: BorderRadius.circular(999)),
+                      child: Text(
+                        a.airDate.isNotEmpty ? '更新：${a.airDate}' : widget.day.label,
+                        style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: 10,
+                    right: 10,
+                    bottom: 10,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        MediaLogoTitle(
+                          tmdbApiKey: widget.settings.tmdbApiKey,
+                          title: a.displayName,
+                          altTitle: a.name,
+                          maxHeight: 34,
+                          maxWidth: 140,
+                          fallbackStyle: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            Text(ep > 0 ? '看到第 $ep 集' : '点击看简介', style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                            const Spacer(),
+                            GestureDetector(
+                              onTap: () async {
+                                await widget.onUpdateWatched(a.id, ep + 1);
+                                setState(() {});
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(color: const Color(0xFF6B5BFF), borderRadius: BorderRadius.circular(999)),
+                                child: const Text('+1 集', style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700)),
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                    ],
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           );
         },
+      ),
+    );
+  }
+
+  void _showBangumiDetailSheet(BangumiAnime a, int ep) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: Container(
+          constraints: const BoxConstraints(maxHeight: 540),
+          decoration: const BoxDecoration(
+            color: Color(0xFF12172B),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 22),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: SizedBox(
+                        width: 92,
+                        height: 128,
+                        child: a.imageUrl.isNotEmpty
+                            ? Image.network(a.imageUrl, fit: BoxFit.cover)
+                            : Container(color: const Color(0xFF1F2640)),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          MediaLogoTitle(
+                            tmdbApiKey: widget.settings.tmdbApiKey,
+                            title: a.displayName,
+                            altTitle: a.name,
+                            maxHeight: 48,
+                            maxWidth: 200,
+                            fallbackStyle: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
+                          ),
+                          const SizedBox(height: 6),
+                          if (a.name.isNotEmpty && a.name != a.displayName)
+                            Text(a.name, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(color: Colors.white12, borderRadius: BorderRadius.circular(999)),
+                                child: Text(widget.day.label, style: const TextStyle(color: Colors.white, fontSize: 11)),
+                              ),
+                              if (a.airDate.isNotEmpty)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(color: Colors.white12, borderRadius: BorderRadius.circular(999)),
+                                  child: Text('开播 ${a.airDate}', style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                                ),
+                              if (a.score > 0)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(color: const Color(0xFFF5C518), borderRadius: BorderRadius.circular(999)),
+                                  child: Text('评分 ${a.score.toStringAsFixed(1)}', style: const TextStyle(color: Colors.black, fontSize: 11, fontWeight: FontWeight.w800)),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                const Text('简介', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                Text(
+                  a.summary.trim().isNotEmpty ? a.summary.trim() : 'Bangumi 暂未收录该番剧的文字简介。',
+                  style: const TextStyle(color: Colors.white70, fontSize: 13.5, height: 1.58),
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(backgroundColor: const Color(0xFF6B5BFF), foregroundColor: Colors.white),
+                        onPressed: () async {
+                          await widget.onUpdateWatched(a.id, ep + 1);
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                          if (mounted) setState(() {});
+                        },
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: Text(ep > 0 ? '看到第 ${ep + 1} 集' : '标记已看第 1 集'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

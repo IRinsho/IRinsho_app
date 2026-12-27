@@ -22,6 +22,7 @@ class PlayerPage extends StatefulWidget {
   final int? episodeNumber;
   final bool preferMovie;
   final String? backdropUrl;
+  final String? fallbackLogoUrl;
   final List<String> specBadges;
   final String serverLabel;
   final List<EmbyMediaItem> episodesQueue;
@@ -37,6 +38,7 @@ class PlayerPage extends StatefulWidget {
     this.episodeNumber,
     this.preferMovie = false,
     this.backdropUrl,
+    this.fallbackLogoUrl,
     this.specBadges = const [],
     this.serverLabel = 'Emby',
     this.episodesQueue = const [],
@@ -46,9 +48,11 @@ class PlayerPage extends StatefulWidget {
   State<PlayerPage> createState() => _PlayerPageState();
 }
 
-class _PlayerPageState extends State<PlayerPage> {
+class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateMixin {
   late final Player _player;
   late final VideoController _controller;
+  late final AnimationController _loadAnim;
+  DateTime _loadStartedAt = DateTime.now();
 
   StreamSubscription<Duration>? _posSub;
   StreamSubscription<Tracks>? _tracksSub;
@@ -64,6 +68,7 @@ class _PlayerPageState extends State<PlayerPage> {
   bool _playing = false;
   bool _buffering = true;
   bool _initialLoading = true;
+  bool _hasFirstFrame = false;
   bool _showControls = true;
   bool _locked = false;
   bool _fillScreen = false;
@@ -102,6 +107,12 @@ class _PlayerPageState extends State<PlayerPage> {
       DeviceOrientation.landscapeRight,
     ]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+
+    _loadAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1400),
+    )..repeat(reverse: true);
+    _loadStartedAt = DateTime.now();
 
     _player = Player();
     _controller = VideoController(_player);
@@ -150,31 +161,39 @@ class _PlayerPageState extends State<PlayerPage> {
     } catch (_) {}
   }
 
+  void _finishInitialLoading() {
+    if (!_initialLoading) return;
+    final elapsed = DateTime.now().difference(_loadStartedAt).inMilliseconds;
+    final waitMs = (650 - elapsed).clamp(0, 650);
+    Future<void>.delayed(Duration(milliseconds: waitMs), () {
+      if (mounted && _initialLoading) {
+        setState(() => _initialLoading = false);
+      }
+    });
+  }
+
   Future<void> _initPlayback() async {
     _player.stream.playing.listen((v) {
-      if (mounted) {
-        setState(() {
-          _playing = v;
-          if (v) _initialLoading = false;
-        });
-      }
+      if (mounted) setState(() => _playing = v);
     });
     _player.stream.buffering.listen((v) {
-      if (mounted) setState(() => _buffering = v);
+      if (!mounted) return;
+      setState(() => _buffering = v);
+      if (!v && _hasFirstFrame) _finishInitialLoading();
     });
     _player.stream.duration.listen((d) {
-      if (mounted) {
-        setState(() {
-          _duration = d;
-          if (d > Duration.zero) _initialLoading = false;
-        });
-      }
+      if (mounted) setState(() => _duration = d);
     });
     _player.stream.error.listen((err) {
       if (mounted && err.isNotEmpty) setState(() => _error = err);
     });
     _posSub = _player.stream.position.listen((pos) {
-      if (mounted) setState(() => _position = pos);
+      if (!mounted) return;
+      setState(() => _position = pos);
+      if (!_hasFirstFrame && pos > Duration.zero) {
+        _hasFirstFrame = true;
+        _finishInitialLoading();
+      }
     });
     _tracksSub = _player.stream.tracks.listen((tracks) {
       if (!mounted) return;
@@ -200,6 +219,8 @@ class _PlayerPageState extends State<PlayerPage> {
       setState(() {
         _error = null;
         _initialLoading = true;
+        _hasFirstFrame = false;
+        _loadStartedAt = DateTime.now();
       });
       await _player.open(Media(_curStreamUrl), play: true);
       final prefs = await SharedPreferences.getInstance();
@@ -647,6 +668,7 @@ class _PlayerPageState extends State<PlayerPage> {
   @override
   void dispose() {
     _saveProgress();
+    _loadAnim.dispose();
     _posSub?.cancel();
     _tracksSub?.cancel();
     _trackSub?.cancel();
@@ -661,6 +683,7 @@ class _PlayerPageState extends State<PlayerPage> {
     final maxMs = _duration.inMilliseconds > 0 ? _duration.inMilliseconds.toDouble() : 1.0;
     final curMs = _position.inMilliseconds.clamp(0, maxMs.toInt()).toDouble();
     final logoTitle = (widget.seriesName?.trim().isNotEmpty ?? false) ? widget.seriesName!.trim() : _curTitle;
+    final resBadge = widget.specBadges.isNotEmpty ? widget.specBadges.first : '';
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -689,63 +712,106 @@ class _PlayerPageState extends State<PlayerPage> {
                 ),
               ),
             ),
-            // 图 5：视频加载界面（海报暗背景 + 居中 TMDB Logo + 集标题 + 左上角返回）
-            if (_initialLoading && _error == null)
-              Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (widget.backdropUrl != null && widget.backdropUrl!.isNotEmpty)
-                    Image.network(
-                      widget.backdropUrl!,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => const ColoredBox(color: Colors.black),
-                    ),
-                  Container(color: Colors.black.withValues(alpha: 0.56)),
-                  SafeArea(
-                    child: Align(
-                      alignment: Alignment.topLeft,
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: _PlayerCircleBtn(
-                          icon: Icons.arrow_back_ios_new_rounded,
-                          onTap: () => Navigator.of(context).pop(),
+            // 图 5：视频加载界面（海报暗背景 + 呼吸动效 Logo + 集标题 + 细长流光进度条 + 平滑淡出）
+            IgnorePointer(
+              ignoring: !_initialLoading || _error != null,
+              child: AnimatedOpacity(
+                opacity: (_initialLoading && _error == null) ? 1.0 : 0.0,
+                duration: const Duration(milliseconds: 360),
+                curve: Curves.easeOut,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (widget.backdropUrl != null && widget.backdropUrl!.isNotEmpty)
+                      Image.network(
+                        widget.backdropUrl!,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const ColoredBox(color: Colors.black),
+                      )
+                    else
+                      const ColoredBox(color: Color(0xFF0A0C14)),
+                    Container(color: Colors.black.withValues(alpha: 0.56)),
+                    SafeArea(
+                      child: Align(
+                        alignment: Alignment.topCenter,
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Row(
+                            children: [
+                              _PlayerCircleBtn(
+                                icon: Icons.arrow_back_ios_new_rounded,
+                                onTap: () => Navigator.of(context).pop(),
+                              ),
+                              const Spacer(),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.42),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  _buffering ? '缓冲中…' : '准备播放',
+                                  style: const TextStyle(color: Colors.white70, fontSize: 11.5, fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        MediaLogoTitle(
-                          tmdbApiKey: widget.settings.tmdbApiKey,
-                          title: logoTitle,
-                          preferMovie: widget.preferMovie,
-                          maxHeight: 72,
-                          maxWidth: 260,
-                          alignment: Alignment.center,
-                          fallbackStyle: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 28,
-                            fontWeight: FontWeight.w800,
+                    Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          AnimatedBuilder(
+                            animation: _loadAnim,
+                            builder: (_, child) {
+                              final t = Curves.easeInOut.transform(_loadAnim.value);
+                              return Opacity(
+                                opacity: 0.72 + t * 0.28,
+                                child: Transform.scale(scale: 0.96 + t * 0.06, child: child),
+                              );
+                            },
+                            child: MediaLogoTitle(
+                              tmdbApiKey: widget.settings.tmdbApiKey,
+                              title: logoTitle,
+                              fallbackLogoUrl: widget.fallbackLogoUrl,
+                              preferMovie: widget.preferMovie,
+                              maxHeight: 82,
+                              maxWidth: 280,
+                              alignment: Alignment.center,
+                              fallbackStyle: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 28,
+                                fontWeight: FontWeight.w800,
+                                shadows: [Shadow(color: Colors.black87, blurRadius: 16)],
+                              ),
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          _curTitle,
-                          style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: 18),
-                        const SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white70),
-                        ),
-                      ],
+                          const SizedBox(height: 12),
+                          Text(
+                            _curTitle,
+                            style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 18),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(999),
+                            child: const SizedBox(
+                              width: 132,
+                              height: 3,
+                              child: LinearProgressIndicator(
+                                backgroundColor: Colors.white12,
+                                valueColor: AlwaysStoppedAnimation(Color(0xFF60A5FA)),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
+            ),
             if (!_initialLoading && _buffering && _error == null)
               const Center(
                 child: CircularProgressIndicator(color: Color(0xFFA394FF)),
@@ -779,7 +845,7 @@ class _PlayerPageState extends State<PlayerPage> {
                 child: SafeArea(
                   child: Column(
                     children: [
-                      // 顶部栏：返回 + TMDB Logo + 画面比例/信息
+                      // 顶部栏：返回 + 分辨率徽章 + Logo + 画面比例
                       Padding(
                         padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                         child: Row(
@@ -788,15 +854,30 @@ class _PlayerPageState extends State<PlayerPage> {
                               icon: Icons.arrow_back_ios_new_rounded,
                               onTap: () => Navigator.of(context).pop(),
                             ),
-                            const SizedBox(width: 12),
+                            if (!_locked && resBadge.isNotEmpty) ...[
+                              const SizedBox(width: 10),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text(
+                                  resBadge,
+                                  style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(width: 10),
                             if (!_locked)
                               Flexible(
                                 child: MediaLogoTitle(
                                   tmdbApiKey: widget.settings.tmdbApiKey,
                                   title: logoTitle,
+                                  fallbackLogoUrl: widget.fallbackLogoUrl,
                                   preferMovie: widget.preferMovie,
                                   maxHeight: 36,
-                                  maxWidth: 160,
+                                  maxWidth: 170,
                                   maxLines: 1,
                                   fallbackStyle: const TextStyle(
                                     color: Colors.white,
@@ -846,7 +927,6 @@ class _PlayerPageState extends State<PlayerPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              // 资源信息栏（服务器 + 集名 + 规格徽章）
                               Row(
                                 children: [
                                   const Icon(Icons.dns_rounded, color: Color(0xFF4ADE80), size: 14),
@@ -890,7 +970,6 @@ class _PlayerPageState extends State<PlayerPage> {
                                 ),
                               ],
                               const SizedBox(height: 2),
-                              // 进度条
                               Row(
                                 children: [
                                   Text(_fmt(_position), style: const TextStyle(color: Colors.white, fontSize: 11.5)),
@@ -914,7 +993,6 @@ class _PlayerPageState extends State<PlayerPage> {
                                   Text(_fmt(_duration), style: const TextStyle(color: Colors.white, fontSize: 11.5)),
                                 ],
                               ),
-                              // 底部控制按钮行：左播放控制，右 选集/字幕/音频/超分/弹幕/倍速
                               Row(
                                 children: [
                                   IconButton(

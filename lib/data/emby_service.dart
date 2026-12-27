@@ -184,6 +184,8 @@ class EmbyMediaItem {
   final double communityRating;
   final bool hasPrimaryImage;
   final bool hasBackdrop;
+  final bool hasLogo;
+  final String parentLogoItemId;
   final bool isFavorite;
   final int childCount;
   final int playbackPositionTicks;
@@ -206,6 +208,8 @@ class EmbyMediaItem {
     required this.communityRating,
     required this.hasPrimaryImage,
     this.hasBackdrop = false,
+    this.hasLogo = false,
+    this.parentLogoItemId = '',
     this.isFavorite = false,
     this.childCount = 0,
     this.playbackPositionTicks = 0,
@@ -258,6 +262,10 @@ class EmbyMediaItem {
       communityRating: (json['CommunityRating'] as num?)?.toDouble() ?? 0.0,
       hasPrimaryImage: tags.containsKey('Primary'),
       hasBackdrop: backdropTags.isNotEmpty,
+      hasLogo: tags.containsKey('Logo') || (json['ParentLogoImageTag'] as String? ?? '').isNotEmpty,
+      parentLogoItemId: (json['ParentLogoItemId'] as String? ?? '').isNotEmpty
+          ? json['ParentLogoItemId'] as String
+          : (json['SeriesId'] as String? ?? ''),
       isFavorite: userData['IsFavorite'] == true,
       childCount: (json['ChildCount'] as num?)?.toInt() ?? 0,
       playbackPositionTicks: (userData['PlaybackPositionTicks'] as num?)?.toInt() ?? 0,
@@ -558,6 +566,19 @@ class EmbyService {
   static String backdropImageUrl(String serverUrl, String itemId) {
     final base = normalizeServer(serverUrl);
     return '$base/Items/$itemId/Images/Backdrop/0?maxWidth=1280&quality=88';
+  }
+
+  static String logoImageUrl(String serverUrl, String itemId) {
+    final base = normalizeServer(serverUrl);
+    return '$base/Items/$itemId/Images/Logo?maxWidth=640&quality=92';
+  }
+
+  static String? resolveLogoUrl(String serverUrl, EmbyMediaItem item) {
+    if (normalizeServer(serverUrl).isEmpty) return null;
+    final targetId = item.isEpisode && item.seriesId.isNotEmpty
+        ? item.seriesId
+        : (item.hasLogo ? item.id : (item.parentLogoItemId.isNotEmpty ? item.parentLogoItemId : item.id));
+    return logoImageUrl(serverUrl, targetId);
   }
 
   static String personImageUrl(String serverUrl, String personId) {

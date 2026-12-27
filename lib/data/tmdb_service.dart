@@ -6,7 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class TmdbService {
   static const _base = 'https://api.themoviedb.org/3';
   static const _imgBase = 'https://image.tmdb.org/t/p/w500';
-  static const _cachePrefix = 'ir_tmdb_logo_v1_';
+  static const _cachePrefix = 'ir_tmdb_logo_v2_';
 
   static final Map<String, String> _memCache = {};
 
@@ -37,6 +37,7 @@ class TmdbService {
   static void clearMemoryCache() => _memCache.clear();
 
   /// 从 TMDB 获取作品透明 PNG Logo URL（优先 zh > ja > en > 无语言）
+  /// 仅持久化成功的 URL，避免网络抖动或无 Key 时的空结果永久缓存。
   static Future<String?> fetchLogoUrl({
     required String apiKey,
     required String title,
@@ -55,9 +56,9 @@ class TmdbService {
 
     final prefs = await SharedPreferences.getInstance();
     final diskHit = prefs.getString(cKey);
-    if (diskHit != null) {
+    if (diskHit != null && diskHit.isNotEmpty) {
       _memCache[cKey] = diskHit;
-      return diskHit.isEmpty ? null : diskHit;
+      return diskHit;
     }
 
     final attempts = <String>[q];
@@ -76,9 +77,12 @@ class TmdbService {
       if (foundUrl != null) break;
     }
 
-    final value = foundUrl ?? '';
-    _memCache[cKey] = value;
-    await prefs.setString(cKey, value);
+    if (foundUrl != null && foundUrl.isNotEmpty) {
+      _memCache[cKey] = foundUrl;
+      await prefs.setString(cKey, foundUrl);
+    } else {
+      _memCache[cKey] = '';
+    }
     return foundUrl;
   }
 
@@ -88,18 +92,20 @@ class TmdbService {
     required String mediaType,
   }) async {
     try {
-      final searchUri = _buildUri(
-        '/search/$mediaType',
-        {'query': query, 'language': 'zh-CN', 'page': '1'},
-        apiKey,
-      );
-      final searchResp = await http
-          .get(searchUri, headers: _buildHeaders(apiKey))
-          .timeout(const Duration(seconds: 8));
-      if (searchResp.statusCode != 200) return null;
+      Future<List<dynamic>> doSearch(Map<String, String> params) async {
+        final searchUri = _buildUri('/search/$mediaType', params, apiKey);
+        final searchResp = await http
+            .get(searchUri, headers: _buildHeaders(apiKey))
+            .timeout(const Duration(seconds: 8));
+        if (searchResp.statusCode != 200) return const [];
+        final searchJson = jsonDecode(searchResp.body) as Map<String, dynamic>;
+        return searchJson['results'] as List<dynamic>? ?? const [];
+      }
 
-      final searchJson = jsonDecode(searchResp.body) as Map<String, dynamic>;
-      final results = searchJson['results'] as List<dynamic>? ?? const [];
+      var results = await doSearch({'query': query, 'language': 'zh-CN', 'page': '1'});
+      if (results.isEmpty) {
+        results = await doSearch({'query': query, 'page': '1'});
+      }
       if (results.isEmpty) return null;
 
       final first = results.first as Map<String, dynamic>;
@@ -141,7 +147,6 @@ class TmdbService {
       });
 
       final filePath = logos.first['file_path'] as String;
-      // 如果原图是 svg，TMDB image CDN 仍然支持返回 png 路径替换
       final normalized = filePath.endsWith('.svg')
           ? filePath.replaceFirst(RegExp(r'\.svg$'), '.png')
           : filePath;
