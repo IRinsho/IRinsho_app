@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/dandanplay_service.dart';
@@ -138,35 +140,58 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     )..repeat(reverse: true);
     _loadStartedAt = DateTime.now();
 
-    _player = Player();
+    _player = Player(
+      configuration: const PlayerConfiguration(
+        bufferSize: 64 * 1024 * 1024,
+      ),
+    );
     _controller = VideoController(_player);
     _initPlayback();
     _loadDanmakuAuto();
   }
 
   Future<void> _configureMpvProperties() async {
+    await _applyAudioProperties();
     await _applySubtitleProperties();
     await _applySuperResolution(_srTier);
   }
 
-  /// 应用全格式字幕（ASS/SSA/SRT/VTT/内封/特效）兼容性修复与无黑底样式
+  /// 修复 Android 音频输出爆音、不同步、倍速变调或无声问题
+  Future<void> _applyAudioProperties() async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      await platform.setProperty('audio-pitch-correction', 'yes');
+      await platform.setProperty('audio-buffer', '0.25');
+      await platform.setProperty('audio-stream-silence', 'no');
+      await platform.setProperty('gapless-audio', 'no');
+      await platform.setProperty('volume-max', '150');
+      await platform.setProperty('alang', 'jpn,ja,chi,zho,zh,eng,en');
+      await platform.setProperty('ao', 'audiotrack,opensles');
+    } catch (_) {}
+  }
+
+  /// 应用全格式字幕兼容性修复：关闭副字幕轨与强制时间修正，彻底解决字幕重叠与黑底问题
   Future<void> _applySubtitleProperties() async {
     final platform = _player.platform;
     if (platform is! NativePlayer) return;
     final s = widget.settings;
     try {
+      // 关键修复：强制关闭副字幕轨道，避免双轨同时渲染造成重叠
+      await platform.setProperty('secondary-sid', 'no');
       await platform.setProperty('sub-visibility', 'yes');
       await platform.setProperty('sub-ass', 'yes');
-      await platform.setProperty('sub-ass-style-overrides', 'yes');
       await platform.setProperty('embeddedfonts', 'yes');
-      await platform.setProperty('sub-auto', 'all');
+      // 仅自动加载完全匹配的外挂字幕，避免重复挂载
+      await platform.setProperty('sub-auto', 'exact');
       await platform.setProperty('slang', 'chi,zho,zh,chs,sc,jpn,ja,eng,en');
       await platform.setProperty('sub-codepage', 'auto');
-      await platform.setProperty('sub-fix-timing', 'yes');
+      // 关键修复：ASS/SSA 字幕时间轴本身精确，开启 sub-fix-timing 会拉长前句导致前后重叠
+      await platform.setProperty('sub-fix-timing', 'no');
+      await platform.setProperty('sub-ass-vsfilter-aspect-compat', 'yes');
       await platform.setProperty('sub-ass-force-margins', 'no');
       await platform.setProperty('blend-subtitles', 'no');
       await platform.setProperty('sub-scale-by-window', 'yes');
-      await platform.setProperty('sub-scale-with-window', 'yes');
       // 关键：强制透明背景、纯描边+阴影，彻底消除黑底方框
       await platform.setProperty('sub-border-style', 'outline-and-shadow');
       await platform.setProperty('sub-back-color', '#00000000');
@@ -176,8 +201,16 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       await platform.setProperty('sub-font-size', s.subFontSize.round().toString());
       await platform.setProperty('sub-border-size', s.subBorderSize.toStringAsFixed(1));
       await platform.setProperty('sub-shadow-offset', s.subShadowOffset.toStringAsFixed(1));
-      await platform.setProperty('sub-pos', s.subPos.round().toString());
-      await platform.setProperty('sub-ass-override', s.subOverrideAss ? 'force' : 'no');
+      // 仅在开启「覆盖 ASS 原生样式」时强制覆盖 ASS 定位，避免破坏 \pos() 与上下双行排版导致重叠
+      if (s.subOverrideAss) {
+        await platform.setProperty('sub-ass-override', 'force');
+        await platform.setProperty('sub-ass-style-overrides', 'yes');
+        await platform.setProperty('sub-pos', s.subPos.round().toString());
+      } else {
+        await platform.setProperty('sub-ass-override', 'no');
+        await platform.setProperty('sub-ass-style-overrides', 'no');
+        await platform.setProperty('sub-pos', '96');
+      }
     } catch (_) {}
   }
 
@@ -210,28 +243,60 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     return candidates.first;
   }
 
+  Future<String> _extractShaderAsset(String assetPath, String fileName) async {
+    final dir = await getTemporaryDirectory();
+    final shaderDir = Directory('${dir.path}/irinsho_shaders');
+    if (!await shaderDir.exists()) {
+      await shaderDir.create(recursive: true);
+    }
+    final file = File('${shaderDir.path}/$fileName');
+    if (!await file.exists()) {
+      final data = await rootBundle.loadString(assetPath);
+      await file.writeAsString(data, flush: true);
+    }
+    return file.path;
+  }
+
+  /// Anime4K 风格三档 GLSL 超分（基础原生 / 性能单通道线条增强 / 质量双通道重建+去色带）
   Future<void> _applySuperResolution(int tier) async {
     final platform = _player.platform;
     if (platform is! NativePlayer) return;
     try {
       if (tier == 0) {
+        await platform.setProperty('glsl-shaders', '');
         await platform.setProperty('scale', 'bilinear');
         await platform.setProperty('dscale', 'bilinear');
         await platform.setProperty('cscale', 'bilinear');
         await platform.setProperty('sharpen', '0');
         await platform.setProperty('deband', 'no');
       } else if (tier == 1) {
+        final lite = await _extractShaderAsset(
+          'assets/shaders/anime4k_lite.glsl',
+          'anime4k_lite.glsl',
+        );
+        await platform.setProperty('glsl-shaders', lite);
         await platform.setProperty('scale', 'spline36');
         await platform.setProperty('dscale', 'mitchell');
         await platform.setProperty('cscale', 'spline36');
-        await platform.setProperty('sharpen', '0.45');
+        await platform.setProperty('sharpen', '0.25');
         await platform.setProperty('deband', 'no');
       } else {
+        final p1 = await _extractShaderAsset(
+          'assets/shaders/anime4k_hq_clamp.glsl',
+          'anime4k_hq_clamp.glsl',
+        );
+        final p2 = await _extractShaderAsset(
+          'assets/shaders/anime4k_hq_restore.glsl',
+          'anime4k_hq_restore.glsl',
+        );
+        // Android / Linux 下 libmpv 使用 ':' 分隔多条 GLSL shader 路径
+        final sep = Platform.isWindows ? ';' : ':';
+        await platform.setProperty('glsl-shaders', '$p1$sep$p2');
         await platform.setProperty('scale', 'ewa_lanczossharp');
         await platform.setProperty('dscale', 'ewa_lanczos');
         await platform.setProperty('cscale', 'ewa_lanczossharp');
         await platform.setProperty('scale-antiring', '0.7');
-        await platform.setProperty('sharpen', '0.80');
+        await platform.setProperty('sharpen', '0.2');
         await platform.setProperty('deband', 'yes');
       }
     } catch (_) {}
@@ -741,9 +806,9 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
 
   void _showSuperResSheet() {
     const items = [
-      (0, '基础', '原生双线性缩放，省电低发热'),
-      (1, '性能（推荐）', 'spline36 缩放 + 轻度锐化，清晰均衡'),
-      (2, '质量', 'ewa_lanczossharp + 抗振铃 + 去色带 + 强锐化'),
+      (0, '基础 · 原生', '关闭 GLSL 着色器，双线性缩放，省电低发热'),
+      (1, '性能 · Anime4K Lite（推荐）', '单通道 GLSL：抗高光 + Sobel 线条增强锐化，流畅明显'),
+      (2, '质量 · Anime4K HQ', '双通道 GLSL：柔化降噪 + 梯度推线细化 + 抗振铃 + 去色带'),
     ];
     showModalBottomSheet<void>(
       context: context,
