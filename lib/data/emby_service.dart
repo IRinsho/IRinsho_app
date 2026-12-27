@@ -25,6 +25,7 @@ class EmbyMediaItem {
   final int parentIndexNumber;
   final double communityRating;
   final bool hasPrimaryImage;
+  final List<String> genres;
 
   const EmbyMediaItem({
     required this.id,
@@ -35,12 +36,16 @@ class EmbyMediaItem {
     required this.parentIndexNumber,
     required this.communityRating,
     required this.hasPrimaryImage,
+    this.genres = const [],
   });
 
   bool get isSeries => type == 'Series';
 
   factory EmbyMediaItem.fromJson(Map<String, dynamic> json) {
     final tags = (json['ImageTags'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final genres = (json['Genres'] as List? ?? const [])
+        .map((e) => e.toString())
+        .toList();
     return EmbyMediaItem(
       id: json['Id'] as String? ?? '',
       name: json['Name'] as String? ?? '未命名',
@@ -50,11 +55,29 @@ class EmbyMediaItem {
       parentIndexNumber: (json['ParentIndexNumber'] as num?)?.toInt() ?? 1,
       communityRating: (json['CommunityRating'] as num?)?.toDouble() ?? 0.0,
       hasPrimaryImage: tags.containsKey('Primary'),
+      genres: genres,
     );
   }
 }
 
 class EmbyService {
+  static const _animeKeywords = [
+    '动漫',
+    '动画',
+    '番剧',
+    '二次元',
+    '新番',
+    '里番',
+    'anime',
+    'animation',
+    'bangumi',
+  ];
+
+  static bool _matchesAnimeKeyword(String text) {
+    final low = text.toLowerCase();
+    return _animeKeywords.any((kw) => low.contains(kw));
+  }
+
   static String normalizeServer(String url) {
     var clean = url.trim().replaceAll(RegExp(r'/+$'), '');
     if (clean.isNotEmpty && !clean.startsWith('http://') && !clean.startsWith('https://')) {
@@ -69,7 +92,7 @@ class EmbyService {
         'X-Emby-Client': 'IRinshoApp',
         'X-Emby-Device-Name': 'Android',
         'X-Emby-Device-Id': 'irinsho-flutter-client',
-        'X-Emby-Client-Version': '0.3.0',
+        'X-Emby-Client-Version': '0.3.3',
         if (token.isNotEmpty) 'X-Emby-Token': token,
       };
 
@@ -110,18 +133,66 @@ class EmbyService {
     }
   }
 
+  /// 尝试识别 Emby 中的动漫/动画媒体库 ID（支持按库名自动过滤）
+  static Future<List<String>> _findAnimeViewIds({
+    required String base,
+    required String apiKey,
+    required String userId,
+  }) async {
+    if (userId.isEmpty) return const [];
+    try {
+      final uri = Uri.parse('$base/Users/$userId/Views');
+      final res = await http
+          .get(uri, headers: _headers(apiKey))
+          .timeout(const Duration(seconds: 8));
+      if (res.statusCode != 200) return const [];
+      final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+      final items = (json['Items'] as List? ?? const []).whereType<Map>();
+      final ids = <String>[];
+      for (final item in items) {
+        final name = (item['Name'] ?? '').toString();
+        final id = (item['Id'] ?? '').toString();
+        if (id.isNotEmpty && _matchesAnimeKeyword(name)) {
+          ids.add(id);
+        }
+      }
+      return ids;
+    } catch (_) {
+      return const [];
+    }
+  }
+
   static Future<List<EmbyMediaItem>> fetchLibrary({
     required String serverUrl,
     required String apiKey,
     required String userId,
+    bool animeOnly = true,
+    String searchTerm = '',
   }) async {
     final base = normalizeServer(serverUrl);
     final userPath = userId.isNotEmpty ? '/Users/$userId/Items' : '/Items';
-    final uri = Uri.parse(
-      '$base$userPath?IncludeItemTypes=Series,Movie&Recursive=true'
-      '&Fields=Overview,CommunityRating'
-      '&SortBy=DateLastContentAdded,SortName&SortOrder=Descending&Limit=48',
-    );
+
+    List<String> animeParentIds = const [];
+    if (animeOnly) {
+      animeParentIds = await _findAnimeViewIds(base: base, apiKey: apiKey, userId: userId);
+    }
+
+    final query = <String, String>{
+      'IncludeItemTypes': 'Series,Movie',
+      'Recursive': 'true',
+      'Fields': 'Overview,CommunityRating,Genres',
+      'SortBy': 'DateLastContentAdded,SortName',
+      'SortOrder': 'Descending',
+      'Limit': '60',
+    };
+    if (searchTerm.trim().isNotEmpty) {
+      query['SearchTerm'] = searchTerm.trim();
+    }
+    if (animeOnly && animeParentIds.isNotEmpty) {
+      query['ParentId'] = animeParentIds.first;
+    }
+
+    final uri = Uri.parse('$base$userPath').replace(queryParameters: query);
     try {
       final res = await http
           .get(uri, headers: _headers(apiKey))
@@ -133,10 +204,20 @@ class EmbyService {
         throw Exception('获取媒体库失败（HTTP ${res.statusCode}）');
       }
       final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
-      final items = (json['Items'] as List? ?? const [])
+      var items = (json['Items'] as List? ?? const [])
           .whereType<Map>()
           .map((e) => EmbyMediaItem.fromJson(e.cast<String, dynamic>()))
           .toList();
+
+      // 若没有独立命名为“动漫/动画/番剧”的媒体库，则按 Genres 标签二次过滤
+      if (animeOnly && animeParentIds.isEmpty) {
+        final filtered = items
+            .where((item) => item.genres.any((g) => _matchesAnimeKeyword(g)))
+            .toList();
+        if (filtered.isNotEmpty) {
+          items = filtered;
+        }
+      }
       return items;
     } on TimeoutException {
       throw Exception('获取 Emby 媒体库超时');

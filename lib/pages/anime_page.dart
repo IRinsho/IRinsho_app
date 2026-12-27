@@ -23,12 +23,17 @@ class _AnimePageState extends State<AnimePage> {
   int _weekday = DateTime.now().weekday; // 1..7
 
   // Bangumi state
+  final TextEditingController _bgmQueryCtrl = TextEditingController();
   List<BangumiDay> _days = const [];
+  List<BangumiAnime> _bgmSearchResults = const [];
+  bool _bgmInSearch = false;
+  bool _bgmSearching = false;
   Map<int, int> _watched = {};
   bool _bgmLoading = true;
   String? _bgmError;
 
   // Emby state
+  final TextEditingController _embyQueryCtrl = TextEditingController();
   List<EmbyMediaItem> _embyItems = const [];
   bool _embyLoading = false;
   String? _embyError;
@@ -50,6 +55,8 @@ class _AnimePageState extends State<AnimePage> {
 
   @override
   void dispose() {
+    _bgmQueryCtrl.dispose();
+    _embyQueryCtrl.dispose();
     _customQueryCtrl.dispose();
     super.dispose();
   }
@@ -77,6 +84,32 @@ class _AnimePageState extends State<AnimePage> {
     }
   }
 
+  Future<void> _runBangumiSearch() async {
+    final q = _bgmQueryCtrl.text.trim();
+    if (q.isEmpty) {
+      setState(() {
+        _bgmInSearch = false;
+        _bgmSearchResults = const [];
+      });
+      return;
+    }
+    setState(() {
+      _bgmInSearch = true;
+      _bgmSearching = true;
+      _bgmError = null;
+    });
+    try {
+      final list = await BangumiService.searchSubjects(q);
+      if (!mounted) return;
+      setState(() => _bgmSearchResults = list);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _bgmError = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _bgmSearching = false);
+    }
+  }
+
   Future<void> _loadEmby() async {
     if (!widget.settings.hasEmbyConfig) return;
     setState(() {
@@ -88,6 +121,8 @@ class _AnimePageState extends State<AnimePage> {
         serverUrl: widget.settings.embyServerUrl,
         apiKey: widget.settings.embyApiKey,
         userId: widget.settings.embyUserId,
+        animeOnly: widget.settings.embyAnimeOnly,
+        searchTerm: _embyQueryCtrl.text,
       );
       if (!mounted) return;
       setState(() => _embyItems = items);
@@ -601,49 +636,223 @@ class _AnimePageState extends State<AnimePage> {
       (d) => d.weekdayId == _weekday,
       orElse: () => _days.isNotEmpty ? _days.first : const BangumiDay(weekdayId: 1, label: '星期一', items: []),
     );
+    final items = _bgmInSearch ? _bgmSearchResults : currentDay.items;
+    final featured = items.isNotEmpty ? items.first : null;
 
     return Column(
       children: [
-        SizedBox(
-          height: 38,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            itemCount: _days.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 8),
-            itemBuilder: (_, i) {
-              final d = _days[i];
-              final active = d.weekdayId == _weekday;
-              return ChoiceChip(
-                label: Text(d.label.replaceFirst('星期', '周')),
-                selected: active,
-                onSelected: (_) => setState(() => _weekday = d.weekdayId),
-                selectedColor: p.accent.withValues(alpha: p.isDark ? 0.34 : 0.16),
-                backgroundColor: p.panel,
-                labelStyle: TextStyle(
-                  color: active ? p.ink : p.ink2,
-                  fontSize: 12.5,
-                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _bgmQueryCtrl,
+                  style: TextStyle(color: p.ink, fontSize: 13.5),
+                  onSubmitted: (_) => _runBangumiSearch(),
+                  decoration: InputDecoration(
+                    hintText: '搜索番剧名称…',
+                    prefixIcon: Icon(Icons.search_rounded, size: 18, color: p.ink3),
+                    suffixIcon: _bgmInSearch
+                        ? IconButton(
+                            icon: Icon(Icons.close_rounded, size: 18, color: p.ink3),
+                            onPressed: () {
+                              _bgmQueryCtrl.clear();
+                              setState(() {
+                                _bgmInSearch = false;
+                                _bgmSearchResults = const [];
+                              });
+                            },
+                          )
+                        : null,
+                    filled: true,
+                    fillColor: p.panel,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(color: p.line),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(color: p.line),
+                    ),
+                  ),
                 ),
-                side: BorderSide(color: active ? p.accentLight : p.line),
-              );
-            },
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: p.accent,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                ),
+                onPressed: _bgmSearching ? null : _runBangumiSearch,
+                child: Text(_bgmSearching ? '…' : '搜索'),
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 12),
-        Expanded(
-          child: GridView.builder(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 114),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 12,
-              childAspectRatio: 0.68,
+        if (!_bgmInSearch)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: SizedBox(
+              height: 36,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                itemCount: _days.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (_, i) {
+                  final d = _days[i];
+                  final active = d.weekdayId == _weekday;
+                  return ChoiceChip(
+                    label: Text(d.label.replaceFirst('星期', '周')),
+                    selected: active,
+                    onSelected: (_) => setState(() => _weekday = d.weekdayId),
+                    selectedColor: p.accent.withValues(alpha: p.isDark ? 0.34 : 0.16),
+                    backgroundColor: p.panel,
+                    labelStyle: TextStyle(
+                      color: active ? p.ink : p.ink2,
+                      fontSize: 12.5,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                    ),
+                    side: BorderSide(color: active ? p.accentLight : p.line),
+                  );
+                },
+              ),
             ),
-            itemCount: currentDay.items.length,
-            itemBuilder: (_, i) {
-              final anime = currentDay.items[i];
-              final ep = _watched[anime.id] ?? 0;
+          ),
+        if (_bgmSearching)
+          Expanded(child: Center(child: CircularProgressIndicator(color: p.accentLight)))
+        else
+          Expanded(
+            child: CustomScrollView(
+              slivers: [
+                if (featured != null && !_bgmInSearch)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+                      child: BounceTap(
+                        enabled: widget.settings.springMotion,
+                        onTap: () => _openAnimeSheet(featured, p),
+                        child: Container(
+                          height: 158,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(22),
+                            border: Border.all(color: p.line),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              if (featured.imageUrl.isNotEmpty)
+                                Image.network(featured.imageUrl, fit: BoxFit.cover)
+                              else
+                                Container(color: p.panelElevated),
+                              Positioned.fill(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.centerLeft,
+                                      end: Alignment.centerRight,
+                                      colors: [
+                                        Colors.black.withValues(alpha: 0.88),
+                                        Colors.black.withValues(alpha: 0.42),
+                                        Colors.black.withValues(alpha: 0.18),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        mainAxisAlignment: MainAxisAlignment.end,
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                            decoration: BoxDecoration(
+                                              color: p.accent.withValues(alpha: 0.9),
+                                              borderRadius: BorderRadius.circular(999),
+                                            ),
+                                            child: Text(
+                                              featured.score > 0
+                                                  ? '今日焦点 · ★ ${featured.score.toStringAsFixed(1)}'
+                                                  : '今日焦点',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 8),
+                                          MediaLogoTitle(
+                                            tmdbApiKey: widget.settings.tmdbApiKey,
+                                            title: featured.displayName,
+                                            altTitle: featured.name,
+                                            maxHeight: 44,
+                                            maxWidth: 190,
+                                            alignment: Alignment.centerLeft,
+                                            maxLines: 2,
+                                            fallbackStyle: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 19,
+                                              fontWeight: FontWeight.w700,
+                                              height: 1.2,
+                                            ),
+                                          ),
+                                          if (featured.summary.isNotEmpty) ...[
+                                            const SizedBox(height: 6),
+                                            Text(
+                                              featured.summary,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    if (featured.imageUrl.isNotEmpty)
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(12),
+                                        child: Image.network(
+                                          featured.imageUrl,
+                                          width: 82,
+                                          height: 120,
+                                          fit: BoxFit.cover,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 114),
+                  sliver: SliverGrid(
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      mainAxisSpacing: 12,
+                      crossAxisSpacing: 12,
+                      childAspectRatio: 0.68,
+                    ),
+                    delegate: SliverChildBuilderDelegate(
+                      (_, i) {
+                        final anime = items[i];
+                        final ep = _watched[anime.id] ?? 0;
               return BounceTap(
                 enabled: widget.settings.springMotion,
                 onTap: () => _openAnimeSheet(anime, p),
@@ -737,9 +946,14 @@ class _AnimePageState extends State<AnimePage> {
                   ),
                 ),
               );
-            },
+                      },
+                      childCount: items.length,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
       ],
     );
   }
@@ -809,89 +1023,156 @@ class _AnimePageState extends State<AnimePage> {
       );
     }
 
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 114),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        mainAxisSpacing: 12,
-        crossAxisSpacing: 12,
-        childAspectRatio: 0.72,
-      ),
-      itemCount: _embyItems.length,
-      itemBuilder: (_, i) {
-        final item = _embyItems[i];
-        final poster = item.hasPrimaryImage
-            ? EmbyService.imageUrl(widget.settings.embyServerUrl, item.id)
-            : '';
-        return BounceTap(
-          enabled: widget.settings.springMotion,
-          onTap: () => _openEmbyItem(item, p),
-          child: Container(
-            decoration: BoxDecoration(
-              color: p.panel,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: p.line),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (poster.isNotEmpty)
-                  Image.network(
-                    poster,
-                    width: double.infinity,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => Container(
-                      color: p.panelElevated,
-                      child: Icon(Icons.movie_outlined, color: p.ink3),
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _embyQueryCtrl,
+                  style: TextStyle(color: p.ink, fontSize: 13.5),
+                  onSubmitted: (_) => _loadEmby(),
+                  decoration: InputDecoration(
+                    hintText: '搜索 Emby 动漫…',
+                    prefixIcon: Icon(Icons.search_rounded, size: 18, color: p.ink3),
+                    suffixIcon: _embyQueryCtrl.text.isNotEmpty
+                        ? IconButton(
+                            icon: Icon(Icons.close_rounded, size: 18, color: p.ink3),
+                            onPressed: () {
+                              _embyQueryCtrl.clear();
+                              _loadEmby();
+                            },
+                          )
+                        : null,
+                    filled: true,
+                    fillColor: p.panel,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(color: p.line),
                     ),
-                  )
-                else
-                  Container(
-                    color: p.panelElevated,
-                    child: Center(child: Icon(Icons.movie_outlined, color: p.ink3, size: 32)),
-                  ),
-                Positioned.fill(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        stops: const [0.45, 1.0],
-                        colors: [
-                          Colors.transparent,
-                          Colors.black.withValues(alpha: 0.88),
-                        ],
-                      ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(color: p.line),
                     ),
                   ),
                 ),
-                Positioned(
-                  left: 10,
-                  right: 10,
-                  bottom: 10,
-                  child: MediaLogoTitle(
-                    tmdbApiKey: widget.settings.tmdbApiKey,
-                    title: item.name,
-                    preferMovie: !item.isSeries,
-                    maxHeight: 40,
-                    maxWidth: 140,
-                    alignment: Alignment.bottomLeft,
-                    maxLines: 2,
-                    fallbackStyle: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                      height: 1.25,
-                      shadows: [Shadow(color: Colors.black87, blurRadius: 6)],
-                    ),
+              ),
+              const SizedBox(width: 8),
+              FilterChip(
+                label: Text(
+                  widget.settings.embyAnimeOnly ? '仅动漫' : '全部',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: widget.settings.embyAnimeOnly ? p.ink : p.ink2,
                   ),
                 ),
-              ],
-            ),
+                selected: widget.settings.embyAnimeOnly,
+                showCheckmark: false,
+                selectedColor: p.accent.withValues(alpha: p.isDark ? 0.34 : 0.16),
+                backgroundColor: p.panel,
+                side: BorderSide(
+                  color: widget.settings.embyAnimeOnly ? p.accentLight : p.line,
+                ),
+                onSelected: (v) async {
+                  await widget.settings.setEmbyAnimeOnly(v);
+                  _loadEmby();
+                },
+              ),
+            ],
           ),
-        );
-      },
+        ),
+        Expanded(
+          child: GridView.builder(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 114),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              mainAxisSpacing: 12,
+              crossAxisSpacing: 12,
+              childAspectRatio: 0.72,
+            ),
+            itemCount: _embyItems.length,
+            itemBuilder: (_, i) {
+              final item = _embyItems[i];
+              final poster = item.hasPrimaryImage
+                  ? EmbyService.imageUrl(widget.settings.embyServerUrl, item.id)
+                  : '';
+              return BounceTap(
+                enabled: widget.settings.springMotion,
+                onTap: () => _openEmbyItem(item, p),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: p.panel,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: p.line),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (poster.isNotEmpty)
+                        Image.network(
+                          poster,
+                          width: double.infinity,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => Container(
+                            color: p.panelElevated,
+                            child: Icon(Icons.movie_outlined, color: p.ink3),
+                          ),
+                        )
+                      else
+                        Container(
+                          color: p.panelElevated,
+                          child: Center(child: Icon(Icons.movie_outlined, color: p.ink3, size: 32)),
+                        ),
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              stops: const [0.45, 1.0],
+                              colors: [
+                                Colors.transparent,
+                                Colors.black.withValues(alpha: 0.88),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        left: 10,
+                        right: 10,
+                        bottom: 10,
+                        child: MediaLogoTitle(
+                          tmdbApiKey: widget.settings.tmdbApiKey,
+                          title: item.name,
+                          preferMovie: !item.isSeries,
+                          maxHeight: 40,
+                          maxWidth: 140,
+                          alignment: Alignment.bottomLeft,
+                          maxLines: 2,
+                          fallbackStyle: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                            height: 1.25,
+                            shadows: [Shadow(color: Colors.black87, blurRadius: 6)],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 

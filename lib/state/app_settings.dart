@@ -10,6 +10,7 @@ class AppSettings extends ChangeNotifier {
   static const _kEmbyUrl = 'ir_emby_server_url';
   static const _kEmbyKey = 'ir_emby_api_key';
   static const _kEmbyUser = 'ir_emby_user_id';
+  static const _kEmbyAnimeOnly = 'ir_emby_anime_only';
   static const _kBgmToken = 'ir_bangumi_token';
   static const _kTmdbKey = 'ir_tmdb_api_key';
   static const _kDanmakuEnabled = 'ir_danmaku_enabled';
@@ -18,6 +19,7 @@ class AppSettings extends ChangeNotifier {
   static const _kDandanAppId = 'ir_dandan_app_id';
   static const _kDandanAppSecret = 'ir_dandan_app_secret';
   static const _kCustomSourceUrl = 'ir_custom_source_url';
+  static const _kAnimeSrTier = 'ir_anime_sr_tier'; // 0=基础, 1=性能, 2=质量
 
   ThemeMode _themeMode = ThemeMode.dark;
   double _glassBlur = 20;
@@ -27,6 +29,7 @@ class AppSettings extends ChangeNotifier {
   String _embyServerUrl = '';
   String _embyApiKey = '';
   String _embyUserId = '';
+  bool _embyAnimeOnly = true;
   String _bangumiToken = '';
   String _tmdbApiKey = '';
   bool _danmakuEnabled = true;
@@ -35,6 +38,7 @@ class AppSettings extends ChangeNotifier {
   String _dandanAppId = '';
   String _dandanAppSecret = '';
   String _customSourceUrl = '';
+  int _animeSrTier = 1;
 
   ThemeMode get themeMode => _themeMode;
   double get glassBlur => _glassBlur;
@@ -44,6 +48,7 @@ class AppSettings extends ChangeNotifier {
   String get embyServerUrl => _embyServerUrl;
   String get embyApiKey => _embyApiKey;
   String get embyUserId => _embyUserId;
+  bool get embyAnimeOnly => _embyAnimeOnly;
   String get bangumiToken => _bangumiToken;
   String get tmdbApiKey => _tmdbApiKey;
   bool get danmakuEnabled => _danmakuEnabled;
@@ -52,11 +57,23 @@ class AppSettings extends ChangeNotifier {
   String get dandanAppId => _dandanAppId;
   String get dandanAppSecret => _dandanAppSecret;
   String get customSourceUrl => _customSourceUrl;
+  int get animeSrTier => _animeSrTier;
 
   bool get hasEmbyConfig => _embyServerUrl.isNotEmpty && _embyApiKey.isNotEmpty;
   bool get hasTmdbKey => _tmdbApiKey.isNotEmpty;
   bool get hasDandanAuth => _dandanAppId.isNotEmpty && _dandanAppSecret.isNotEmpty;
   bool get hasCustomSource => _customSourceUrl.isNotEmpty;
+
+  String get animeSrLabel {
+    switch (_animeSrTier) {
+      case 0:
+        return '基础';
+      case 2:
+        return '质量';
+      default:
+        return '性能';
+    }
+  }
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -75,6 +92,7 @@ class AppSettings extends ChangeNotifier {
     _embyServerUrl = prefs.getString(_kEmbyUrl) ?? '';
     _embyApiKey = prefs.getString(_kEmbyKey) ?? '';
     _embyUserId = prefs.getString(_kEmbyUser) ?? '';
+    _embyAnimeOnly = prefs.getBool(_kEmbyAnimeOnly) ?? true;
     _bangumiToken = prefs.getString(_kBgmToken) ?? '';
     _tmdbApiKey = prefs.getString(_kTmdbKey) ?? '';
     _danmakuEnabled = prefs.getBool(_kDanmakuEnabled) ?? true;
@@ -83,6 +101,7 @@ class AppSettings extends ChangeNotifier {
     _dandanAppId = prefs.getString(_kDandanAppId) ?? '';
     _dandanAppSecret = prefs.getString(_kDandanAppSecret) ?? '';
     _customSourceUrl = prefs.getString(_kCustomSourceUrl) ?? '';
+    _animeSrTier = (prefs.getInt(_kAnimeSrTier) ?? 1).clamp(0, 2);
     notifyListeners();
   }
 
@@ -147,6 +166,13 @@ class AppSettings extends ChangeNotifier {
     await prefs.remove(_kEmbyUser);
   }
 
+  Future<void> setEmbyAnimeOnly(bool value) async {
+    _embyAnimeOnly = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kEmbyAnimeOnly, value);
+  }
+
   Future<void> setBangumiToken(String token) async {
     _bangumiToken = token.trim();
     notifyListeners();
@@ -199,5 +225,12 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kCustomSourceUrl, _customSourceUrl);
+  }
+
+  Future<void> setAnimeSrTier(int tier) async {
+    _animeSrTier = tier.clamp(0, 2);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_kAnimeSrTier, _animeSrTier);
   }
 }

@@ -37,8 +37,9 @@ class BangumiAnime {
       imageUrl: (images['large'] as String?) ??
           (images['common'] as String?) ??
           (images['medium'] as String?) ??
+          (json['image'] as String?) ??
           '',
-      airDate: json['air_date'] as String? ?? '',
+      airDate: (json['air_date'] as String?) ?? (json['date'] as String?) ?? '',
       score: (rating['score'] as num?)?.toDouble() ?? 0.0,
     );
   }
@@ -66,7 +67,7 @@ class BangumiService {
       final res = await http.get(
         uri,
         headers: const {
-          'User-Agent': 'IRinshoApp/0.3.0 (personal archive)',
+          'User-Agent': 'IRinshoApp/0.3.3 (personal archive)',
           'Accept': 'application/json',
         },
       ).timeout(const Duration(seconds: 12));
@@ -82,6 +83,47 @@ class BangumiService {
       return _loadCachedOrThrow('连接 Bangumi 超时，请稍后重试');
     } on SocketException {
       return _loadCachedOrThrow('网络不可用，无法获取每日放送表');
+    }
+  }
+
+  /// 搜索 Bangumi 动画条目（type=2）
+  static Future<List<BangumiAnime>> searchSubjects(String keyword) async {
+    final q = keyword.trim();
+    if (q.isEmpty) return const [];
+
+    final uri = Uri.https('api.bgm.tv', '/v0/search/subjects', {'limit': '24'});
+    try {
+      final res = await http
+          .post(
+            uri,
+            headers: const {
+              'User-Agent': 'IRinshoApp/0.3.3 (personal archive)',
+              'Accept': 'application/json',
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({
+              'keyword': q,
+              'sort': 'match',
+              'filter': {
+                'type': [2],
+              },
+            }),
+          )
+          .timeout(const Duration(seconds: 12));
+
+      if (res.statusCode != 200) {
+        throw Exception('搜索失败（HTTP ${res.statusCode}）');
+      }
+      final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+      final data = json['data'] as List<dynamic>? ?? const [];
+      return data
+          .whereType<Map>()
+          .map((e) => BangumiAnime.fromJson(e.cast<String, dynamic>()))
+          .toList();
+    } on TimeoutException {
+      throw Exception('搜索 Bangumi 超时，请稍后重试');
+    } on SocketException {
+      throw Exception('网络不可用，无法搜索 Bangumi');
     }
   }
 

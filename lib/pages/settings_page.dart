@@ -152,6 +152,51 @@ class _SettingsPageState extends State<SettingsPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        Text('动漫超分画质档位', style: TextStyle(color: p.ink, fontSize: 15, fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 4),
+                        Text(
+                          '基于 libmpv 实时缩放/锐化/去色带管线，播放时也可随时切换',
+                          style: TextStyle(color: p.ink3, fontSize: 12),
+                        ),
+                        const SizedBox(height: 10),
+                        SegmentedButton<int>(
+                          showSelectedIcon: false,
+                          segments: const [
+                            ButtonSegment(value: 0, label: Text('基础')),
+                            ButtonSegment(value: 1, label: Text('性能')),
+                            ButtonSegment(value: 2, label: Text('质量')),
+                          ],
+                          selected: {s.animeSrTier},
+                          onSelectionChanged: (set) => s.setAnimeSrTier(set.first),
+                          style: ButtonStyle(
+                            backgroundColor: WidgetStateProperty.resolveWith(
+                              (st) => st.contains(WidgetState.selected)
+                                  ? p.accent.withValues(alpha: p.isDark ? 0.34 : 0.16)
+                                  : Colors.transparent,
+                            ),
+                            foregroundColor: WidgetStateProperty.resolveWith(
+                              (st) => st.contains(WidgetState.selected) ? p.ink : p.ink2,
+                            ),
+                            side: WidgetStatePropertyAll(BorderSide(color: p.line)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(height: 1, color: p.line),
+                  SwitchListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+                    title: Text('Emby 仅检索动漫', style: TextStyle(color: p.ink, fontSize: 15, fontWeight: FontWeight.w600)),
+                    subtitle: Text('优先只读取命名为动漫/动画/番剧的媒体库或对应标签', style: TextStyle(color: p.ink3, fontSize: 12.5)),
+                    value: s.embyAnimeOnly,
+                    onChanged: s.setEmbyAnimeOnly,
+                  ),
+                  Divider(height: 1, color: p.line),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Text('自定义在线源 API（JSON / CMS）', style: TextStyle(color: p.ink, fontSize: 15, fontWeight: FontWeight.w600)),
                         const SizedBox(height: 4),
                         Text(

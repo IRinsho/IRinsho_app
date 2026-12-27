@@ -66,16 +66,93 @@ class _PlayerPageState extends State<PlayerPage> {
   String? _danmakuHint;
   List<DanmakuComment> _comments = const [];
 
+  // Super-resolution tier (0=基础, 1=性能, 2=质量)
+  late int _srTier;
+
   String get _resumeKey => 'ir_emby_pos_${widget.itemId}';
 
   @override
   void initState() {
     super.initState();
     _danmakuEnabled = widget.settings.danmakuEnabled;
+    _srTier = widget.settings.animeSrTier;
     _player = Player();
     _controller = VideoController(_player);
     _initPlayback();
     _loadDanmakuAuto();
+  }
+
+  Future<void> _applySuperResolution(int tier) async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      if (tier == 0) {
+        // 基础：省电低负载
+        await platform.setProperty('scale', 'bilinear');
+        await platform.setProperty('dscale', 'bilinear');
+        await platform.setProperty('cscale', 'bilinear');
+        await platform.setProperty('sharpen', '0');
+        await platform.setProperty('deband', 'no');
+      } else if (tier == 1) {
+        // 性能：均衡清晰锐利
+        await platform.setProperty('scale', 'spline36');
+        await platform.setProperty('dscale', 'mitchell');
+        await platform.setProperty('cscale', 'spline36');
+        await platform.setProperty('sharpen', '0.45');
+        await platform.setProperty('deband', 'no');
+      } else {
+        // 质量：抗振铃缩放 + 去色带 + 强锐化
+        await platform.setProperty('scale', 'ewa_lanczossharp');
+        await platform.setProperty('dscale', 'ewa_lanczos');
+        await platform.setProperty('cscale', 'ewa_lanczossharp');
+        await platform.setProperty('scale-antiring', '0.7');
+        await platform.setProperty('sharpen', '0.80');
+        await platform.setProperty('deband', 'yes');
+      }
+    } catch (_) {
+      // 某些后端不支持全部属性时静默忽略
+    }
+  }
+
+  void _showSuperResSheet() {
+    const items = [
+      (0, '基础', '原生双线性缩放，省电低发热'),
+      (1, '性能（推荐）', 'spline36 缩放 + 轻度锐化，清晰均衡'),
+      (2, '质量', 'ewa_lanczossharp + 抗振铃 + 去色带 + 强锐化'),
+    ];
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => _GlassSheetContainer(
+        title: '动漫超分画质',
+        child: ListView.separated(
+          shrinkWrap: true,
+          itemCount: items.length,
+          separatorBuilder: (_, __) => const Divider(height: 1, color: Colors.white12),
+          itemBuilder: (_, i) {
+            final (tier, name, desc) = items[i];
+            final selected = _srTier == tier;
+            return ListTile(
+              title: Text(
+                name,
+                style: TextStyle(
+                  color: selected ? const Color(0xFFA394FF) : Colors.white,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
+              subtitle: Text(desc, style: const TextStyle(color: Colors.white60, fontSize: 12)),
+              trailing: selected ? const Icon(Icons.check_rounded, color: Color(0xFFA394FF)) : null,
+              onTap: () async {
+                setState(() => _srTier = tier);
+                await widget.settings.setAnimeSrTier(tier);
+                await _applySuperResolution(tier);
+                if (ctx.mounted) Navigator.of(ctx).pop();
+              },
+            );
+          },
+        ),
+      ),
+    );
   }
 
   Future<void> _initPlayback() async {
@@ -110,6 +187,7 @@ class _PlayerPageState extends State<PlayerPage> {
     });
 
     try {
+      await _applySuperResolution(_srTier);
       await _player.open(Media(widget.streamUrl), play: true);
       final prefs = await SharedPreferences.getInstance();
       final savedSec = prefs.getInt(_resumeKey) ?? 0;
@@ -597,6 +675,22 @@ class _PlayerPageState extends State<PlayerPage> {
                               tooltip: '字幕',
                               icon: const Icon(Icons.closed_caption_rounded, color: Colors.white, size: 21),
                               onPressed: _showSubtitleSheet,
+                            ),
+                            // 超分画质档位（基础 / 性能 / 质量）
+                            TextButton(
+                              onPressed: _showSuperResSheet,
+                              style: TextButton.styleFrom(
+                                minimumSize: Size.zero,
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                              ),
+                              child: Text(
+                                _srTier == 0 ? '基础' : (_srTier == 2 ? '质量' : '性能'),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 12,
+                                ),
+                              ),
                             ),
                             TextButton(
                               onPressed: _cycleSpeed,
