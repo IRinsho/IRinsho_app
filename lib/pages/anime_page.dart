@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/bangumi_service.dart';
+import '../data/custom_source_service.dart';
 import '../data/emby_service.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
@@ -18,7 +19,7 @@ class AnimePage extends StatefulWidget {
 }
 
 class _AnimePageState extends State<AnimePage> {
-  int _section = 0; // 0 = Bangumi 放送表, 1 = Emby 影院
+  int _section = 0; // 0 = Bangumi 放送表, 1 = Emby 影院, 2 = 自定义在线源
   int _weekday = DateTime.now().weekday; // 1..7
 
   // Bangumi state
@@ -32,6 +33,12 @@ class _AnimePageState extends State<AnimePage> {
   bool _embyLoading = false;
   String? _embyError;
 
+  // Custom source state
+  final TextEditingController _customQueryCtrl = TextEditingController();
+  List<CustomMediaItem> _customItems = const [];
+  bool _customLoading = false;
+  String? _customError;
+
   @override
   void initState() {
     super.initState();
@@ -39,6 +46,12 @@ class _AnimePageState extends State<AnimePage> {
     if (widget.settings.hasEmbyConfig) {
       _loadEmby();
     }
+  }
+
+  @override
+  void dispose() {
+    _customQueryCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _loadBangumi() async {
@@ -515,7 +528,11 @@ class _AnimePageState extends State<AnimePage> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  _section == 0 ? '每日放送表' : 'Emby 影院',
+                  _section == 0
+                      ? '每日放送表'
+                      : _section == 1
+                          ? 'Emby 影院'
+                          : '自定义在线源',
                   style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700, color: p.ink),
                 ),
                 const SizedBox(height: 12),
@@ -524,8 +541,9 @@ class _AnimePageState extends State<AnimePage> {
                   child: SegmentedButton<int>(
                     showSelectedIcon: false,
                     segments: const [
-                      ButtonSegment(value: 0, label: Text('Bangumi 放送')),
-                      ButtonSegment(value: 1, label: Text('Emby 在线')),
+                      ButtonSegment(value: 0, label: Text('Bangumi')),
+                      ButtonSegment(value: 1, label: Text('Emby')),
+                      ButtonSegment(value: 2, label: Text('在线源')),
                     ],
                     selected: {_section},
                     onSelectionChanged: (set) {
@@ -551,7 +569,11 @@ class _AnimePageState extends State<AnimePage> {
             ),
           ),
           Expanded(
-            child: _section == 0 ? _buildBangumiView(p) : _buildEmbyView(p),
+            child: _section == 0
+                ? _buildBangumiView(p)
+                : _section == 1
+                    ? _buildEmbyView(p)
+                    : _buildCustomSourceView(p),
           ),
         ],
       ),
@@ -870,6 +892,326 @@ class _AnimePageState extends State<AnimePage> {
           ),
         );
       },
+    );
+  }
+
+  void _showCustomSourceDialog(IrPalette p) {
+    final ctrl = TextEditingController(text: widget.settings.customSourceUrl);
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.bg2,
+        title: Text('配置在线源 API', style: TextStyle(color: p.ink, fontSize: 18, fontWeight: FontWeight.w700)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '支持标准 CMS VOD API（?ac=detail&wd=...）或自定义 { "items": [...] } JSON 接口。',
+              style: TextStyle(color: p.ink3, fontSize: 12.5, height: 1.5),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              style: TextStyle(color: p.ink, fontSize: 13.5),
+              decoration: const InputDecoration(
+                hintText: 'https://your-api.example.com/api.php/provide/vod/',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text('取消', style: TextStyle(color: p.ink2)),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: p.accent, foregroundColor: Colors.white),
+            onPressed: () async {
+              await widget.settings.setCustomSourceUrl(ctrl.text);
+              if (ctx.mounted) Navigator.of(ctx).pop();
+              if (mounted) setState(() => _customError = null);
+            },
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _runCustomSearch() async {
+    final raw = _customQueryCtrl.text.trim();
+    if (raw.isEmpty && !widget.settings.hasCustomSource) {
+      setState(() => _customError = '请粘贴 .m3u8/.mp4 直链，或先配置自定义 JSON/CMS 源地址');
+      return;
+    }
+
+    if (CustomSourceService.isDirectStreamUrl(raw)) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => PlayerPage(
+            itemId: 'direct_${raw.hashCode}',
+            title: raw.split('/').last.split('?').first,
+            streamUrl: raw,
+            settings: widget.settings,
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _customLoading = true;
+      _customError = null;
+    });
+    try {
+      final list = await CustomSourceService.search(
+        apiUrl: widget.settings.customSourceUrl,
+        keyword: raw,
+      );
+      if (!mounted) return;
+      setState(() {
+        _customItems = list;
+        if (list.isEmpty) _customError = '未搜索到匹配片源';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _customError = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _customLoading = false);
+    }
+  }
+
+  void _openCustomItem(CustomMediaItem item, IrPalette p) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: p.bg2,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.56,
+        maxChildSize: 0.88,
+        builder: (ctx, scrollCtrl) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 10),
+              child: MediaLogoTitle(
+                tmdbApiKey: widget.settings.tmdbApiKey,
+                title: item.title,
+                maxHeight: 42,
+                maxWidth: 230,
+                maxLines: 1,
+                fallbackStyle: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: p.ink),
+              ),
+            ),
+            Divider(height: 1, color: p.line),
+            Expanded(
+              child: ListView.separated(
+                controller: scrollCtrl,
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+                itemCount: item.episodes.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (_, i) {
+                  final ep = item.episodes[i];
+                  return ListTile(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(color: p.line),
+                    ),
+                    tileColor: p.panel,
+                    leading: Icon(Icons.play_circle_filled_rounded, color: p.accentLight),
+                    title: Text(ep.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.ink, fontSize: 14.5)),
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => PlayerPage(
+                            itemId: 'custom_${ep.url.hashCode}',
+                            title: '${item.title} · ${ep.name}',
+                            seriesName: item.title,
+                            episodeNumber: ep.index,
+                            streamUrl: ep.url,
+                            settings: widget.settings,
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCustomSourceView(IrPalette p) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _customQueryCtrl,
+                      style: TextStyle(color: p.ink, fontSize: 13.5),
+                      onSubmitted: (_) => _runCustomSearch(),
+                      decoration: InputDecoration(
+                        hintText: '搜索片名，或直接粘贴 .m3u8/.mp4 直链',
+                        filled: true,
+                        fillColor: p.panel,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide(color: p.line),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide(color: p.line),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: p.accent,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    ),
+                    onPressed: _customLoading ? null : _runCustomSearch,
+                    child: Text(_customLoading ? '…' : '播放/搜'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.settings.hasCustomSource
+                          ? '当前源：${widget.settings.customSourceUrl}'
+                          : '未配置 JSON/CMS 源（仍可直接粘贴 .m3u8/.mp4 直链播放）',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: p.ink3),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => _showCustomSourceDialog(p),
+                    icon: Icon(Icons.tune_rounded, size: 15, color: p.accentLight),
+                    label: Text('配置源', style: TextStyle(fontSize: 12, color: p.accentLight)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        if (_customLoading)
+          Expanded(child: Center(child: CircularProgressIndicator(color: p.accentLight)))
+        else if (_customItems.isEmpty)
+          Expanded(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(28),
+                child: Text(
+                  _customError ?? '在上方输入关键词搜索你配置的 JSON/CMS 在线源，或直接粘贴 .m3u8/.mp4 直链在线观看。',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: p.ink3, fontSize: 13.5, height: 1.55),
+                ),
+              ),
+            ),
+          )
+        else
+          Expanded(
+            child: GridView.builder(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 114),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                mainAxisSpacing: 12,
+                crossAxisSpacing: 12,
+                childAspectRatio: 0.72,
+              ),
+              itemCount: _customItems.length,
+              itemBuilder: (_, i) {
+                final item = _customItems[i];
+                return BounceTap(
+                  enabled: widget.settings.springMotion,
+                  onTap: () => _openCustomItem(item, p),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: p.panel,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: p.line),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (item.cover.isNotEmpty)
+                          Image.network(
+                            item.cover,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => Container(color: p.panelElevated),
+                          )
+                        else
+                          Container(
+                            color: p.panelElevated,
+                            child: Center(child: Icon(Icons.play_circle_outline_rounded, color: p.ink3, size: 32)),
+                          ),
+                        Positioned.fill(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                stops: const [0.45, 1.0],
+                                colors: [
+                                  Colors.transparent,
+                                  Colors.black.withValues(alpha: 0.88),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          left: 10,
+                          right: 10,
+                          bottom: 10,
+                          child: MediaLogoTitle(
+                            tmdbApiKey: widget.settings.tmdbApiKey,
+                            title: item.title,
+                            maxHeight: 40,
+                            maxWidth: 140,
+                            alignment: Alignment.bottomLeft,
+                            maxLines: 2,
+                            fallbackStyle: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                              height: 1.25,
+                              shadows: [Shadow(color: Colors.black87, blurRadius: 6)],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+      ],
     );
   }
 }

@@ -30,6 +30,7 @@ class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _tmdbCtrl;
   late final TextEditingController _dandanIdCtrl;
   late final TextEditingController _dandanSecretCtrl;
+  late final TextEditingController _customSourceCtrl;
   bool _clearing = false;
   bool _checkingUpdate = false;
 
@@ -40,6 +41,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _tmdbCtrl = TextEditingController(text: widget.settings.tmdbApiKey);
     _dandanIdCtrl = TextEditingController(text: widget.settings.dandanAppId);
     _dandanSecretCtrl = TextEditingController(text: widget.settings.dandanAppSecret);
+    _customSourceCtrl = TextEditingController(text: widget.settings.customSourceUrl);
   }
 
   @override
@@ -48,6 +50,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _tmdbCtrl.dispose();
     _dandanIdCtrl.dispose();
     _dandanSecretCtrl.dispose();
+    _customSourceCtrl.dispose();
     super.dispose();
   }
 
@@ -144,6 +147,66 @@ class _SettingsPageState extends State<SettingsPage> {
               _SettingsCard(
                 p: p,
                 children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('自定义在线源 API（JSON / CMS）', style: TextStyle(color: p.ink, fontSize: 15, fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 4),
+                        Text(
+                          '支持标准 CMS VOD API（?ac=detail&wd=...）或自定义 { "items": [...] } JSON 接口，不内置第三方站源',
+                          style: TextStyle(color: p.ink3, fontSize: 12),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _customSourceCtrl,
+                          style: TextStyle(color: p.ink, fontSize: 13.5),
+                          decoration: const InputDecoration(
+                            hintText: 'https://your-api.example.com/api.php/provide/vod/',
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: BounceTap(
+                                enabled: s.springMotion,
+                                onTap: () async {
+                                  await s.setCustomSourceUrl(_customSourceCtrl.text);
+                                  if (!mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('已保存自定义在线源地址'),
+                                      behavior: SnackBarBehavior.floating,
+                                    ),
+                                  );
+                                },
+                                child: Container(
+                                  height: 40,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: p.accent,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: const Text('保存源地址', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            TextButton(
+                              onPressed: () async {
+                                _customSourceCtrl.clear();
+                                await s.setCustomSourceUrl('');
+                              },
+                              child: Text('清空', style: TextStyle(color: p.ink2)),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(height: 1, color: p.line),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
                     child: Column(

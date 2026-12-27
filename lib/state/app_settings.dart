@@ -17,6 +17,7 @@ class AppSettings extends ChangeNotifier {
   static const _kDanmakuFontScale = 'ir_danmaku_font_scale';
   static const _kDandanAppId = 'ir_dandan_app_id';
   static const _kDandanAppSecret = 'ir_dandan_app_secret';
+  static const _kCustomSourceUrl = 'ir_custom_source_url';
 
   ThemeMode _themeMode = ThemeMode.dark;
   double _glassBlur = 20;
@@ -33,6 +34,7 @@ class AppSettings extends ChangeNotifier {
   double _danmakuFontScale = 1.0;
   String _dandanAppId = '';
   String _dandanAppSecret = '';
+  String _customSourceUrl = '';
 
   ThemeMode get themeMode => _themeMode;
   double get glassBlur => _glassBlur;
@@ -49,10 +51,12 @@ class AppSettings extends ChangeNotifier {
   double get danmakuFontScale => _danmakuFontScale;
   String get dandanAppId => _dandanAppId;
   String get dandanAppSecret => _dandanAppSecret;
+  String get customSourceUrl => _customSourceUrl;
 
   bool get hasEmbyConfig => _embyServerUrl.isNotEmpty && _embyApiKey.isNotEmpty;
   bool get hasTmdbKey => _tmdbApiKey.isNotEmpty;
   bool get hasDandanAuth => _dandanAppId.isNotEmpty && _dandanAppSecret.isNotEmpty;
+  bool get hasCustomSource => _customSourceUrl.isNotEmpty;
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -78,6 +82,7 @@ class AppSettings extends ChangeNotifier {
     _danmakuFontScale = (prefs.getDouble(_kDanmakuFontScale) ?? 1.0).clamp(0.75, 1.5);
     _dandanAppId = prefs.getString(_kDandanAppId) ?? '';
     _dandanAppSecret = prefs.getString(_kDandanAppSecret) ?? '';
+    _customSourceUrl = prefs.getString(_kCustomSourceUrl) ?? '';
     notifyListeners();
   }
 
@@ -187,5 +192,12 @@ class AppSettings extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kDandanAppId, _dandanAppId);
     await prefs.setString(_kDandanAppSecret, _dandanAppSecret);
+  }
+
+  Future<void> setCustomSourceUrl(String url) async {
+    _customSourceUrl = url.trim();
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kCustomSourceUrl, _customSourceUrl);
   }
 }
