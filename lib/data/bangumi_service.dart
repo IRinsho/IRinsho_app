@@ -26,19 +26,28 @@ class BangumiAnime {
 
   String get displayName => nameCn.isNotEmpty ? nameCn : name;
 
+  static String _httpsUrl(String raw) {
+    final v = raw.trim();
+    if (v.startsWith('http://')) {
+      return 'https://${v.substring(7)}';
+    }
+    return v;
+  }
+
   factory BangumiAnime.fromJson(Map<String, dynamic> json) {
     final images = (json['images'] as Map?)?.cast<String, dynamic>() ?? const {};
     final rating = (json['rating'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final rawImg = (images['large'] as String?) ??
+        (images['common'] as String?) ??
+        (images['medium'] as String?) ??
+        (json['image'] as String?) ??
+        '';
     return BangumiAnime(
       id: (json['id'] as num?)?.toInt() ?? 0,
       name: json['name'] as String? ?? '',
       nameCn: json['name_cn'] as String? ?? '',
       summary: json['summary'] as String? ?? '',
-      imageUrl: (images['large'] as String?) ??
-          (images['common'] as String?) ??
-          (images['medium'] as String?) ??
-          (json['image'] as String?) ??
-          '',
+      imageUrl: _httpsUrl(rawImg),
       airDate: (json['air_date'] as String?) ?? (json['date'] as String?) ?? '',
       score: (rating['score'] as num?)?.toDouble() ?? 0.0,
     );
@@ -60,45 +69,44 @@ class BangumiDay {
 class BangumiService {
   static const _kProgress = 'ir_bgm_watched_ep_v1';
   static const _kCalendarCache = 'ir_bgm_calendar_cache_v1';
+  static const _headers = {
+    'User-Agent': 'IRinsho/IRinsho_app (https://github.com/IRinsho/IRinsho_app)',
+    'Accept': 'application/json',
+  };
 
   static Future<List<BangumiDay>> fetchCalendar() async {
     final uri = Uri.https('api.bgm.tv', '/calendar');
     try {
-      final res = await http.get(
-        uri,
-        headers: const {
-          'User-Agent': 'IRinshoApp/0.3.3 (personal archive)',
-          'Accept': 'application/json',
-        },
-      ).timeout(const Duration(seconds: 12));
+      final res = await http.get(uri, headers: _headers).timeout(const Duration(seconds: 12));
 
       if (res.statusCode != 200) {
-        throw Exception('Bangumi 请求失败（HTTP ${res.statusCode}）');
+        return _loadCachedOrThrow('Bangumi 请求失败（HTTP ${res.statusCode}）');
       }
       final body = utf8.decode(res.bodyBytes);
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_kCalendarCache, body);
       return _parseCalendar(body);
     } on TimeoutException {
-      return _loadCachedOrThrow('连接 Bangumi 超时，请稍后重试');
+      return _loadCachedOrThrow('连接 Bangumi 超时，请检查网络或重试');
     } on SocketException {
       return _loadCachedOrThrow('网络不可用，无法获取每日放送表');
+    } catch (e) {
+      return _loadCachedOrThrow('Bangumi 数据解析失败：$e');
     }
   }
 
-  /// 搜索 Bangumi 动画条目（type=2）
+  /// 搜索 Bangumi 动画条目（优先 v0 POST 接口，失败或无结果自动回退旧版 GET 搜索接口）
   static Future<List<BangumiAnime>> searchSubjects(String keyword) async {
     final q = keyword.trim();
     if (q.isEmpty) return const [];
 
-    final uri = Uri.https('api.bgm.tv', '/v0/search/subjects', {'limit': '24'});
     try {
+      final v0Uri = Uri.https('api.bgm.tv', '/v0/search/subjects', {'limit': '24'});
       final res = await http
           .post(
-            uri,
-            headers: const {
-              'User-Agent': 'IRinshoApp/0.3.3 (personal archive)',
-              'Accept': 'application/json',
+            v0Uri,
+            headers: {
+              ..._headers,
               'Content-Type': 'application/json',
             },
             body: jsonEncode({
@@ -109,14 +117,34 @@ class BangumiService {
               },
             }),
           )
-          .timeout(const Duration(seconds: 12));
+          .timeout(const Duration(seconds: 10));
 
+      if (res.statusCode == 200) {
+        final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+        final data = json['data'] as List<dynamic>? ?? const [];
+        final hits = data
+            .whereType<Map>()
+            .map((e) => BangumiAnime.fromJson(e.cast<String, dynamic>()))
+            .toList();
+        if (hits.isNotEmpty) return hits;
+      }
+    } catch (_) {
+      // 自动回退到兼容 GET 接口
+    }
+
+    final legacyUri = Uri.https(
+      'api.bgm.tv',
+      '/search/subject/${Uri.encodeComponent(q)}',
+      {'type': '2', 'responseGroup': 'large', 'max_results': '24'},
+    );
+    try {
+      final res = await http.get(legacyUri, headers: _headers).timeout(const Duration(seconds: 12));
       if (res.statusCode != 200) {
-        throw Exception('搜索失败（HTTP ${res.statusCode}）');
+        throw Exception('Bangumi 搜索失败（HTTP ${res.statusCode}）');
       }
       final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
-      final data = json['data'] as List<dynamic>? ?? const [];
-      return data
+      final list = json['list'] as List<dynamic>? ?? const [];
+      return list
           .whereType<Map>()
           .map((e) => BangumiAnime.fromJson(e.cast<String, dynamic>()))
           .toList();

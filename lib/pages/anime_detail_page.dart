@@ -106,6 +106,10 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
         ? EmbyService.backdropImageUrl(s.embyServerUrl, _item.id)
         : EmbyService.imageUrl(s.embyServerUrl, _item.id);
     final fallbackLogo = EmbyService.resolveLogoUrl(s.embyServerUrl, _item);
+    final activeSource = target.primarySource ?? _item.primarySource;
+    final subStreams = (activeSource?.streams ?? const [])
+        .where((st) => st.type == 'Subtitle')
+        .toList();
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => PlayerPage(
@@ -117,7 +121,9 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
           streamUrl: url,
           backdropUrl: backdrop,
           fallbackLogoUrl: fallbackLogo,
-          specBadges: (target.primarySource ?? _item.primarySource)?.specBadges ?? const [],
+          specBadges: activeSource?.specBadges ?? const [],
+          mediaSourceId: activeSource?.id ?? '',
+          embySubtitleStreams: subStreams,
           serverLabel: 'Emby',
           episodesQueue: queue ?? _episodes,
           settings: s,

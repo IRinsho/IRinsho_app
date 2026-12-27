@@ -43,7 +43,7 @@ Future<void> showGlassUpdateDialog(
   );
 }
 
-class _LiquidGlassUpdateCard extends StatelessWidget {
+class _LiquidGlassUpdateCard extends StatefulWidget {
   final UpdateInfo info;
   final bool springMotion;
 
@@ -53,9 +53,54 @@ class _LiquidGlassUpdateCard extends StatelessWidget {
   });
 
   @override
+  State<_LiquidGlassUpdateCard> createState() => _LiquidGlassUpdateCardState();
+}
+
+class _LiquidGlassUpdateCardState extends State<_LiquidGlassUpdateCard> {
+  bool _downloading = false;
+  double _progress = 0.0;
+  String _status = '';
+  String? _error;
+
+  Future<void> _startInAppDownload() async {
+    if (_downloading) return;
+    setState(() {
+      _downloading = true;
+      _progress = 0.0;
+      _status = '准备下载安装包…';
+      _error = null;
+    });
+    try {
+      await UpdateService.downloadAndInstall(
+        widget.info,
+        onProgress: (pct, text) {
+          if (!mounted) return;
+          setState(() {
+            _progress = pct;
+            _status = text;
+          });
+        },
+      );
+      if (mounted) {
+        setState(() {
+          _downloading = false;
+          _status = '已唤起系统安装界面';
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _downloading = false;
+        _error = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final p = IrPalette.of(context);
-    final maxNotesHeight = MediaQuery.sizeOf(context).height * 0.28;
+    final info = widget.info;
+    final maxNotesHeight = MediaQuery.sizeOf(context).height * 0.25;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -199,12 +244,36 @@ class _LiquidGlassUpdateCard extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (_downloading || _status.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: _progress > 0 ? _progress : null,
+                        minHeight: 6,
+                        backgroundColor: Colors.white.withValues(alpha: 0.12),
+                        valueColor: AlwaysStoppedAnimation(p.accentLight),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _status,
+                      style: TextStyle(fontSize: 12, color: p.ink2, fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                  if (_error != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      _error!,
+                      style: const TextStyle(fontSize: 12, color: Color(0xFFEF4444)),
+                    ),
+                  ],
                   const SizedBox(height: 18),
                   Row(
                     children: [
                       Expanded(
                         child: BounceTap(
-                          enabled: springMotion,
+                          enabled: widget.springMotion,
                           onTap: () => Navigator.of(context).pop(),
                           child: Container(
                             height: 46,
@@ -217,7 +286,7 @@ class _LiquidGlassUpdateCard extends StatelessWidget {
                               border: Border.all(color: p.line),
                             ),
                             child: Text(
-                              '稍后再说',
+                              _downloading ? '后台关闭' : '稍后再说',
                               style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w600,
@@ -230,21 +299,8 @@ class _LiquidGlassUpdateCard extends StatelessWidget {
                       const SizedBox(width: 12),
                       Expanded(
                         child: BounceTap(
-                          enabled: springMotion,
-                          onTap: () async {
-                            final ok = await UpdateService.openDownload(info);
-                            if (context.mounted) {
-                              Navigator.of(context).pop();
-                              if (!ok) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('未能唤起浏览器下载，请前往 GitHub Releases 手动下载'),
-                                    behavior: SnackBarBehavior.floating,
-                                  ),
-                                );
-                              }
-                            }
-                          },
+                          enabled: widget.springMotion,
+                          onTap: _downloading ? () {} : _startInAppDownload,
                           child: Container(
                             height: 46,
                             alignment: Alignment.center,
@@ -263,9 +319,11 @@ class _LiquidGlassUpdateCard extends StatelessWidget {
                                 ),
                               ],
                             ),
-                            child: const Text(
-                              '立即下载',
-                              style: TextStyle(
+                            child: Text(
+                              _downloading
+                                  ? '${(_progress * 100).round()}%'
+                                  : (_error != null ? '重试下载' : '应用内更新'),
+                              style: const TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w700,
                                 color: Colors.white,

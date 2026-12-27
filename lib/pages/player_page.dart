@@ -25,6 +25,8 @@ class PlayerPage extends StatefulWidget {
   final String? backdropUrl;
   final String? fallbackLogoUrl;
   final List<String> specBadges;
+  final String mediaSourceId;
+  final List<EmbyStreamInfo> embySubtitleStreams;
   final String serverLabel;
   final List<EmbyMediaItem> episodesQueue;
   final AppSettings settings;
@@ -41,6 +43,8 @@ class PlayerPage extends StatefulWidget {
     this.backdropUrl,
     this.fallbackLogoUrl,
     this.specBadges = const [],
+    this.mediaSourceId = '',
+    this.embySubtitleStreams = const [],
     this.serverLabel = 'Emby',
     this.episodesQueue = const [],
   });
@@ -65,6 +69,9 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   late String _curTitle;
   late int? _curEpNum;
   late String _curStreamUrl;
+  late String _curMediaSourceId;
+  List<EmbyStreamInfo> _curEmbySubStreams = const [];
+  bool _autoPickedSub = false;
 
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
@@ -114,6 +121,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     _curTitle = widget.title;
     _curEpNum = widget.episodeNumber;
     _curStreamUrl = widget.streamUrl;
+    _curMediaSourceId = widget.mediaSourceId;
+    _curEmbySubStreams = widget.embySubtitleStreams;
     _danmakuEnabled = widget.settings.danmakuEnabled;
     _srTier = widget.settings.animeSrTier;
 
@@ -140,17 +149,25 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     await _applySuperResolution(_srTier);
   }
 
-  /// 应用 ASS / SSA / SRT 字幕样式，彻底消除黑底背景框
+  /// 应用全格式字幕（ASS/SSA/SRT/VTT/内封/特效）兼容性修复与无黑底样式
   Future<void> _applySubtitleProperties() async {
     final platform = _player.platform;
     if (platform is! NativePlayer) return;
     final s = widget.settings;
     try {
+      await platform.setProperty('sub-visibility', 'yes');
       await platform.setProperty('sub-ass', 'yes');
+      await platform.setProperty('sub-ass-style-overrides', 'yes');
       await platform.setProperty('embeddedfonts', 'yes');
-      await platform.setProperty('sub-ass-force-margins', 'no');
+      await platform.setProperty('sub-auto', 'all');
+      await platform.setProperty('slang', 'chi,zho,zh,chs,sc,jpn,ja,eng,en');
+      await platform.setProperty('sub-codepage', 'auto');
       await platform.setProperty('sub-fix-timing', 'yes');
-      // 关键：强制透明背景、纯描边+阴影，消除黑底方框
+      await platform.setProperty('sub-ass-force-margins', 'no');
+      await platform.setProperty('blend-subtitles', 'no');
+      await platform.setProperty('sub-scale-by-window', 'yes');
+      await platform.setProperty('sub-scale-with-window', 'yes');
+      // 关键：强制透明背景、纯描边+阴影，彻底消除黑底方框
       await platform.setProperty('sub-border-style', 'outline-and-shadow');
       await platform.setProperty('sub-back-color', '#00000000');
       await platform.setProperty('sub-color', '#FFFFFFFF');
@@ -162,6 +179,35 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       await platform.setProperty('sub-pos', s.subPos.round().toString());
       await platform.setProperty('sub-ass-override', s.subOverrideAss ? 'force' : 'no');
     } catch (_) {}
+  }
+
+  /// 在内封轨道中自动选择最佳字幕（简体中文 > 中文 > 日语 > 第一条有效轨道）
+  SubtitleTrack? _pickPreferredSubtitle(List<SubtitleTrack> tracks) {
+    final candidates = tracks.where((t) => t.id != 'no' && t.id != 'auto').toList();
+    if (candidates.isEmpty) return null;
+
+    int score(SubtitleTrack t) {
+      final meta = '${t.language ?? ''} ${t.title ?? ''} ${t.id}'.toLowerCase();
+      if (meta.contains('chs') || meta.contains('sc') || meta.contains('zh-cn') || meta.contains('简')) {
+        return 100;
+      }
+      if (meta.contains('chi') || meta.contains('zho') || meta.contains('zh') || meta.contains('中')) {
+        return 85;
+      }
+      if (meta.contains('cht') || meta.contains('tc') || meta.contains('繁')) {
+        return 75;
+      }
+      if (meta.contains('jpn') || meta.contains('ja') || meta.contains('日')) {
+        return 50;
+      }
+      if (meta.contains('eng') || meta.contains('en')) {
+        return 30;
+      }
+      return 10;
+    }
+
+    candidates.sort((a, b) => score(b).compareTo(score(a)));
+    return candidates.first;
   }
 
   Future<void> _applySuperResolution(int tier) async {
@@ -234,6 +280,13 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
         _audioTracks = tracks.audio;
         _subtitleTracks = tracks.subtitle;
       });
+      if (!_autoPickedSub && (_activeSubtitle == null || _activeSubtitle!.id == 'no')) {
+        final preferred = _pickPreferredSubtitle(tracks.subtitle);
+        if (preferred != null) {
+          _autoPickedSub = true;
+          _player.setSubtitleTrack(preferred);
+        }
+      }
     });
     _trackSub = _player.stream.track.listen((track) {
       if (!mounted) return;
@@ -253,9 +306,11 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
         _error = null;
         _initialLoading = true;
         _hasFirstFrame = false;
+        _autoPickedSub = false;
         _loadStartedAt = DateTime.now();
       });
       await _player.open(Media(_curStreamUrl), play: true);
+      await _applySubtitleProperties();
       final prefs = await SharedPreferences.getInstance();
       final savedSec = prefs.getInt(_resumeKey) ?? 0;
       if (savedSec > 5) {
@@ -274,12 +329,16 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       apiKey: widget.settings.embyApiKey,
       itemId: ep.id,
     );
+    final src = ep.primarySource;
     setState(() {
       _curItemId = ep.id;
       _curTitle = ep.episodeCode.isNotEmpty ? '${ep.episodeCode} · ${ep.name}' : ep.name;
       _curEpNum = ep.indexNumber > 0 ? ep.indexNumber : null;
       _curStreamUrl = url;
+      _curMediaSourceId = src?.id ?? '';
+      _curEmbySubStreams = (src?.streams ?? const []).where((st) => st.type == 'Subtitle').toList();
       _comments = const [];
+      _autoPickedSub = false;
     });
     await _openCurrentMedia();
     _loadDanmakuAuto();
@@ -516,34 +575,85 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
             onSelectionChanged: (v) => setSheet(() => subTab = v.first),
           ),
           child: subTab == 0
-              ? ListView.separated(
+              ? ListView(
                   shrinkWrap: true,
-                  itemCount: tracks.length,
-                  separatorBuilder: (_, __) => const Divider(height: 1, color: Colors.white12),
-                  itemBuilder: (_, i) {
-                    final t = tracks[i];
-                    final selected = _activeSubtitle?.id == t.id;
-                    return ListTile(
-                      dense: true,
-                      leading: Icon(
-                        t.id == 'no' ? Icons.subtitles_off_rounded : Icons.subtitles_rounded,
-                        size: 18,
-                        color: selected ? const Color(0xFFA394FF) : Colors.white54,
+                  children: [
+                    for (int i = 0; i < tracks.length; i++) ...[
+                      if (i > 0) const Divider(height: 1, color: Colors.white12),
+                      Builder(
+                        builder: (_) {
+                          final t = tracks[i];
+                          final selected = _activeSubtitle?.id == t.id;
+                          return ListTile(
+                            dense: true,
+                            leading: Icon(
+                              t.id == 'no' ? Icons.subtitles_off_rounded : Icons.subtitles_rounded,
+                              size: 18,
+                              color: selected ? const Color(0xFFA394FF) : Colors.white54,
+                            ),
+                            title: Text(
+                              _trackLabel(id: t.id, title: t.title, language: t.language),
+                              style: TextStyle(
+                                color: selected ? const Color(0xFFA394FF) : Colors.white,
+                                fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+                              ),
+                            ),
+                            trailing: selected ? const Icon(Icons.check_rounded, color: Color(0xFFA394FF)) : null,
+                            onTap: () async {
+                              _autoPickedSub = true;
+                              await _player.setSubtitleTrack(t);
+                              await _applySubtitleProperties();
+                              if (ctx.mounted) Navigator.of(ctx).pop();
+                            },
+                          );
+                        },
                       ),
-                      title: Text(
-                        _trackLabel(id: t.id, title: t.title, language: t.language),
-                        style: TextStyle(
-                          color: selected ? const Color(0xFFA394FF) : Colors.white,
-                          fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+                    ],
+                    if (_curEmbySubStreams.isNotEmpty) ...[
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+                        child: Text(
+                          'Emby 服务端直链字幕（内封不显示时点此强拉）',
+                          style: TextStyle(color: Color(0xFF60A5FA), fontSize: 11, fontWeight: FontWeight.w700),
                         ),
                       ),
-                      trailing: selected ? const Icon(Icons.check_rounded, color: Color(0xFFA394FF)) : null,
-                      onTap: () async {
-                        await _player.setSubtitleTrack(t);
-                        if (ctx.mounted) Navigator.of(ctx).pop();
-                      },
-                    );
-                  },
+                      for (final st in _curEmbySubStreams)
+                        ListTile(
+                          dense: true,
+                          leading: const Icon(Icons.cloud_download_rounded, size: 18, color: Color(0xFF60A5FA)),
+                          title: Text(
+                            st.displayTitle.isNotEmpty
+                                ? st.displayTitle
+                                : '${st.language.isNotEmpty ? st.language : '未知语言'} · ${st.codec}',
+                            style: const TextStyle(color: Colors.white, fontSize: 13),
+                          ),
+                          subtitle: Text(
+                            '${st.codec}${st.isExternal ? ' · 外挂' : ' · 内封转直链'}',
+                            style: const TextStyle(color: Colors.white54, fontSize: 11),
+                          ),
+                          onTap: () async {
+                            final subUrl = EmbyService.subtitleStreamUrl(
+                              serverUrl: widget.settings.embyServerUrl,
+                              apiKey: widget.settings.embyApiKey,
+                              itemId: _curItemId,
+                              mediaSourceId: _curMediaSourceId,
+                              streamIndex: st.index,
+                              codec: st.codec,
+                            );
+                            _autoPickedSub = true;
+                            await _player.setSubtitleTrack(
+                              SubtitleTrack.uri(
+                                subUrl,
+                                title: st.displayTitle,
+                                language: st.language,
+                              ),
+                            );
+                            await _applySubtitleProperties();
+                            if (ctx.mounted) Navigator.of(ctx).pop();
+                          },
+                        ),
+                    ],
+                  ],
                 )
               : SingleChildScrollView(
                   child: Column(

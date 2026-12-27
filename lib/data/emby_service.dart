@@ -188,6 +188,7 @@ class EmbyMediaItem {
   final String parentLogoItemId;
   final bool isFavorite;
   final int childCount;
+  final int recursiveItemCount;
   final int playbackPositionTicks;
   final int runTimeTicks;
   final List<String> genres;
@@ -212,6 +213,7 @@ class EmbyMediaItem {
     this.parentLogoItemId = '',
     this.isFavorite = false,
     this.childCount = 0,
+    this.recursiveItemCount = 0,
     this.playbackPositionTicks = 0,
     this.runTimeTicks = 0,
     this.genres = const [],
@@ -221,6 +223,9 @@ class EmbyMediaItem {
 
   bool get isSeries => type == 'Series';
   bool get isEpisode => type == 'Episode';
+
+  /// Emby 对 Series 的 ChildCount 是「季数」，RecursiveItemCount 才是真实「集数」
+  int get episodeCount => isSeries ? recursiveItemCount : 0;
 
   String get displayTitle => isEpisode && seriesName.isNotEmpty ? seriesName : name;
 
@@ -268,6 +273,7 @@ class EmbyMediaItem {
           : (json['SeriesId'] as String? ?? ''),
       isFavorite: userData['IsFavorite'] == true,
       childCount: (json['ChildCount'] as num?)?.toInt() ?? 0,
+      recursiveItemCount: (json['RecursiveItemCount'] as num?)?.toInt() ?? 0,
       playbackPositionTicks: (userData['PlaybackPositionTicks'] as num?)?.toInt() ?? 0,
       runTimeTicks: (json['RunTimeTicks'] as num?)?.toInt() ?? 0,
       genres: genres,
@@ -421,7 +427,7 @@ class EmbyService {
     final uri = Uri.parse(
       '$base/Users/$userId/Items?Filters=IsFavorite&Recursive=true'
       '&IncludeItemTypes=Series,Movie'
-      '&Fields=Overview,CommunityRating,Genres,ProductionYear,ChildCount',
+      '&Fields=Overview,CommunityRating,Genres,ProductionYear,ChildCount,RecursiveItemCount',
     );
     final res = await http.get(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 12));
     if (res.statusCode != 200) return const [];
@@ -457,7 +463,9 @@ class EmbyService {
   }) async {
     final base = normalizeServer(serverUrl);
     final path = userId.isNotEmpty ? '/Users/$userId/Items/$itemId' : '/Items/$itemId';
-    final uri = Uri.parse('$base$path?Fields=Overview,CommunityRating,Genres,People,MediaSources,Status');
+    final uri = Uri.parse(
+      '$base$path?Fields=Overview,CommunityRating,Genres,People,MediaSources,Status,ChildCount,RecursiveItemCount',
+    );
     try {
       final res = await http.get(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 12));
       if (res.statusCode != 200) return null;
@@ -478,9 +486,11 @@ class EmbyService {
   }) async {
     final base = normalizeServer(serverUrl);
     final userPath = userId.isNotEmpty ? '/Users/$userId/Items' : '/Items';
+    final hasSearch = searchTerm.trim().isNotEmpty;
 
     List<String> animeParentIds = const [];
-    if (animeOnly && parentId.isEmpty) {
+    // 搜索时跨全库检索，避免仅搜首个动画分类导致搜不到内容
+    if (!hasSearch && animeOnly && parentId.isEmpty) {
       final views = await fetchViews(serverUrl: serverUrl, apiKey: apiKey, userId: userId);
       animeParentIds = views
           .where((v) => v.id.isNotEmpty && _matchesAnimeKeyword(v.name))
@@ -491,17 +501,17 @@ class EmbyService {
     final query = <String, String>{
       'IncludeItemTypes': 'Series,Movie',
       'Recursive': 'true',
-      'Fields': 'Overview,CommunityRating,Genres,ProductionYear,ChildCount,MediaSources',
+      'Fields': 'Overview,CommunityRating,Genres,ProductionYear,ChildCount,RecursiveItemCount,MediaSources',
       'SortBy': 'DateLastContentAdded,SortName',
       'SortOrder': 'Descending',
       'Limit': '60',
     };
-    if (searchTerm.trim().isNotEmpty) {
+    if (hasSearch) {
       query['SearchTerm'] = searchTerm.trim();
     }
     if (parentId.isNotEmpty) {
       query['ParentId'] = parentId;
-    } else if (animeOnly && animeParentIds.isNotEmpty) {
+    } else if (!hasSearch && animeOnly && animeParentIds.isNotEmpty) {
       query['ParentId'] = animeParentIds.first;
     }
 
@@ -520,7 +530,7 @@ class EmbyService {
           .map((e) => EmbyMediaItem.fromJson(e.cast<String, dynamic>()))
           .toList();
 
-      if (parentId.isEmpty && animeOnly && animeParentIds.isEmpty) {
+      if (!hasSearch && parentId.isEmpty && animeOnly && animeParentIds.isEmpty) {
         final filtered = items
             .where((item) => item.genres.any((g) => _matchesAnimeKeyword(g)))
             .toList();
@@ -593,5 +603,27 @@ class EmbyService {
   }) {
     final base = normalizeServer(serverUrl);
     return '$base/Videos/$itemId/stream?static=true&api_key=${Uri.encodeQueryComponent(apiKey)}';
+  }
+
+  /// 构建 Emby 字幕直链（兼容内封与外挂 ASS/SSA/SRT/VTT，用于播放器轨道回退加载）
+  static String subtitleStreamUrl({
+    required String serverUrl,
+    required String apiKey,
+    required String itemId,
+    required String mediaSourceId,
+    required int streamIndex,
+    String codec = 'ass',
+  }) {
+    final base = normalizeServer(serverUrl);
+    final rawExt = codec.trim().toLowerCase();
+    final ext = switch (rawExt) {
+      'subrip' || 'srt' => 'srt',
+      'webvtt' || 'vtt' => 'vtt',
+      'ssa' => 'ssa',
+      _ => 'ass',
+    };
+    final srcId = mediaSourceId.isNotEmpty ? mediaSourceId : itemId;
+    return '$base/Videos/$itemId/$srcId/Subtitles/$streamIndex/0/Stream.$ext'
+        '?api_key=${Uri.encodeQueryComponent(apiKey)}';
   }
 }

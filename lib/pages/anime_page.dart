@@ -33,6 +33,7 @@ class _AnimePageState extends State<AnimePage> {
   Map<int, int> _watched = {};
   final Map<int, String> _weekdayCoverCache = {};
   bool _bgmLoading = true;
+  String? _bgmError;
 
   // Emby state
   List<EmbyMediaItem> _embyItems = const [];
@@ -52,7 +53,10 @@ class _AnimePageState extends State<AnimePage> {
   }
 
   Future<void> _loadBangumi() async {
-    setState(() => _bgmLoading = true);
+    setState(() {
+      _bgmLoading = true;
+      _bgmError = null;
+    });
     try {
       final results = await Future.wait([
         BangumiService.fetchCalendar(),
@@ -70,8 +74,15 @@ class _AnimePageState extends State<AnimePage> {
       setState(() {
         _days = days;
         _watched = results[1] as Map<int, int>;
+        if (days.isEmpty) {
+          _bgmError = 'Bangumi 暂未返回新番日历，请稍后重试';
+        }
       });
-    } catch (_) {
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _bgmError = e.toString().replaceFirst('Exception: ', '');
+      });
     } finally {
       if (mounted) setState(() => _bgmLoading = false);
     }
@@ -293,7 +304,25 @@ class _AnimePageState extends State<AnimePage> {
     return Scaffold(
       backgroundColor: const Color(0xFF0A0C14),
       extendBody: true,
-      body: pages[_tab],
+      body: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 240),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        transitionBuilder: (child, anim) => FadeTransition(
+          opacity: anim,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.015),
+              end: Offset.zero,
+            ).animate(anim),
+            child: child,
+          ),
+        ),
+        child: KeyedSubtree(
+          key: ValueKey(_tab),
+          child: pages[_tab],
+        ),
+      ),
       bottomNavigationBar: SafeArea(
         minimum: const EdgeInsets.fromLTRB(18, 0, 18, 12),
         child: Row(
@@ -510,7 +539,41 @@ class _AnimePageState extends State<AnimePage> {
         SliverToBoxAdapter(
           child: SizedBox(
             height: 126,
-            child: ListView.separated(
+            child: (_bgmError != null && _days.isEmpty)
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                    child: LiquidGlassBox(
+                      borderRadius: BorderRadius.circular(18),
+                      blur: 20,
+                      tint: const Color(0x80181D32),
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.cloud_off_rounded, color: Color(0xFFF59E0B), size: 22),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              'Bangumi 加载失败：$_bgmError',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.4),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF6B5BFF),
+                              foregroundColor: Colors.white,
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: _loadBangumi,
+                            child: const Text('重试', style: TextStyle(fontSize: 12)),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 18),
               itemCount: _days.length,
@@ -786,7 +849,7 @@ class _AnimePageState extends State<AnimePage> {
                                               ),
                                             ),
                                           ),
-                                        if (item.childCount > 0)
+                                        if (item.episodeCount > 0)
                                           Positioned(
                                             bottom: 6,
                                             left: 6,
@@ -797,7 +860,7 @@ class _AnimePageState extends State<AnimePage> {
                                                 borderRadius: BorderRadius.circular(6),
                                               ),
                                               child: Text(
-                                                '${item.childCount} 集',
+                                                '${item.episodeCount} 集',
                                                 style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),
                                               ),
                                             ),
@@ -1715,6 +1778,8 @@ class _UnifiedSearchSheetState extends State<_UnifiedSearchSheet> {
   final _ctrl = TextEditingController();
   List<EmbyMediaItem> _embyHits = const [];
   List<BangumiAnime> _bgmHits = const [];
+  String? _embyErr;
+  String? _bgmErr;
   bool _busy = false;
 
   Future<void> _search() async {
@@ -1736,29 +1801,49 @@ class _UnifiedSearchSheetState extends State<_UnifiedSearchSheet> {
       return;
     }
 
-    setState(() => _busy = true);
-    try {
-      final results = await Future.wait([
-        widget.settings.hasEmbyConfig
-            ? EmbyService.fetchLibrary(
-                serverUrl: widget.settings.embyServerUrl,
-                apiKey: widget.settings.embyApiKey,
-                userId: widget.settings.embyUserId,
-                animeOnly: widget.settings.embyAnimeOnly,
-                searchTerm: q,
-              )
-            : Future.value(const <EmbyMediaItem>[]),
-        BangumiService.searchSubjects(q),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _embyHits = results[0] as List<EmbyMediaItem>;
-        _bgmHits = results[1] as List<BangumiAnime>;
-      });
-    } catch (_) {
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    setState(() {
+      _busy = true;
+      _embyErr = null;
+      _bgmErr = null;
+    });
+
+    List<EmbyMediaItem> embyRes = const [];
+    List<BangumiAnime> bgmRes = const [];
+    String? eErr;
+    String? bErr;
+
+    await Future.wait([
+      () async {
+        if (!widget.settings.hasEmbyConfig) return;
+        try {
+          embyRes = await EmbyService.fetchLibrary(
+            serverUrl: widget.settings.embyServerUrl,
+            apiKey: widget.settings.embyApiKey,
+            userId: widget.settings.embyUserId,
+            animeOnly: false,
+            searchTerm: q,
+          );
+        } catch (e) {
+          eErr = e.toString().replaceFirst('Exception: ', '');
+        }
+      }(),
+      () async {
+        try {
+          bgmRes = await BangumiService.searchSubjects(q);
+        } catch (e) {
+          bErr = e.toString().replaceFirst('Exception: ', '');
+        }
+      }(),
+    ]);
+
+    if (!mounted) return;
+    setState(() {
+      _embyHits = embyRes;
+      _bgmHits = bgmRes;
+      _embyErr = eErr;
+      _bgmErr = bErr;
+      _busy = false;
+    });
   }
 
   bool _searched = false;
@@ -1800,6 +1885,8 @@ class _UnifiedSearchSheetState extends State<_UnifiedSearchSheet> {
                                     setState(() {
                                       _embyHits = const [];
                                       _bgmHits = const [];
+                                      _embyErr = null;
+                                      _bgmErr = null;
                                       _searched = false;
                                     });
                                   },
@@ -1842,6 +1929,19 @@ class _UnifiedSearchSheetState extends State<_UnifiedSearchSheet> {
                     ),
                   ],
                 ),
+                if (_embyErr != null || _bgmErr != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (_embyErr != null)
+                          Text('Emby 搜索异常：$_embyErr', style: const TextStyle(color: Color(0xFFF59E0B), fontSize: 11.5)),
+                        if (_bgmErr != null)
+                          Text('Bangumi 搜索异常：$_bgmErr', style: const TextStyle(color: Color(0xFFF59E0B), fontSize: 11.5)),
+                      ],
+                    ),
+                  ),
                 const SizedBox(height: 12),
                 if (_embyHits.isEmpty && _bgmHits.isEmpty)
                   Padding(
