@@ -116,8 +116,12 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   String? _danmakuHint;
   List<DanmakuComment> _comments = const [];
 
-  // Super-resolution tier (0=基础, 1=性能, 2=质量)
+  // 画面增强：Anime4K 5 档（0=关闭, 1=细节复原·快速, 2=细节复原·高质量, 3=强化细节复原·快速, 4=强化细节复原·高质量）
   late int _srTier;
+  // SDR 转 HDR 4 档（0=关闭, 1=低·500 nit, 2=中·750 nit, 3=高·1000 nit）
+  late int _hdrTier;
+  bool _showEnhancePanel = false;
+  static final Set<String> _extractedShaders = <String>{};
 
   String get _resumeKey => 'ir_emby_pos_$_curItemId';
 
@@ -132,6 +136,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     _curEmbySubStreams = widget.embySubtitleStreams;
     _danmakuEnabled = widget.settings.danmakuEnabled;
     _srTier = widget.settings.animeSrTier;
+    _hdrTier = widget.settings.sdrToHdrTier;
 
     SystemChrome.setPreferredOrientations([
       DeviceOrientation.landscapeLeft,
@@ -158,7 +163,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   Future<void> _configureMpvProperties() async {
     await _applyAudioProperties();
     await _applySubtitleProperties();
-    await _applySuperResolution(_srTier);
+    await _applyVideoEnhancements();
   }
 
   /// 修复 Android 音频输出爆音、不同步、倍速变调或无声问题
@@ -255,55 +260,94 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       await shaderDir.create(recursive: true);
     }
     final file = File('${shaderDir.path}/$fileName');
-    if (!await file.exists()) {
+    if (!_extractedShaders.contains(fileName) || !await file.exists()) {
       final data = await rootBundle.loadString(assetPath);
       await file.writeAsString(data, flush: true);
+      _extractedShaders.add(fileName);
     }
     return file.path;
   }
 
-  /// Anime4K 风格三档 GLSL 超分（基础原生 / 性能单通道线条增强 / 质量双通道重建+去色带）
-  Future<void> _applySuperResolution(int tier) async {
+  /// 组合应用 5 档 Anime4K 超分 + 4 档 SDR 转 HDR 逆色调映射增强
+  Future<void> _applyVideoEnhancements() async {
     final platform = _player.platform;
     if (platform is! NativePlayer) return;
     try {
-      if (tier == 0) {
-        await platform.setProperty('glsl-shaders', '');
-        await platform.setProperty('scale', 'bilinear');
-        await platform.setProperty('dscale', 'bilinear');
-        await platform.setProperty('cscale', 'bilinear');
-        await platform.setProperty('sharpen', '0');
-        await platform.setProperty('deband', 'no');
-      } else if (tier == 1) {
-        final lite = await _extractShaderAsset(
-          'assets/shaders/anime4k_lite.glsl',
-          'anime4k_lite.glsl',
-        );
-        await platform.setProperty('glsl-shaders', lite);
-        await platform.setProperty('scale', 'spline36');
-        await platform.setProperty('dscale', 'mitchell');
-        await platform.setProperty('cscale', 'spline36');
-        await platform.setProperty('sharpen', '0.25');
-        await platform.setProperty('deband', 'no');
-      } else {
-        final p1 = await _extractShaderAsset(
-          'assets/shaders/anime4k_hq_clamp.glsl',
-          'anime4k_hq_clamp.glsl',
-        );
-        final p2 = await _extractShaderAsset(
-          'assets/shaders/anime4k_hq_restore.glsl',
-          'anime4k_hq_restore.glsl',
-        );
-        // Android / Linux 下 libmpv 使用 ':' 分隔多条 GLSL shader 路径
-        final sep = Platform.isWindows ? ';' : ':';
-        await platform.setProperty('glsl-shaders', '$p1$sep$p2');
-        await platform.setProperty('scale', 'ewa_lanczossharp');
-        await platform.setProperty('dscale', 'ewa_lanczos');
-        await platform.setProperty('cscale', 'ewa_lanczossharp');
-        await platform.setProperty('scale-antiring', '0.7');
-        await platform.setProperty('sharpen', '0.2');
-        await platform.setProperty('deband', 'yes');
+      final shaders = <String>[];
+      switch (_srTier) {
+        case 1: // 细节复原 · 快速（锐利零涂抹）
+          shaders.add(await _extractShaderAsset('assets/shaders/anime4k_lite.glsl', 'anime4k_lite.glsl'));
+          await platform.setProperty('scale', 'spline36');
+          await platform.setProperty('dscale', 'mitchell');
+          await platform.setProperty('cscale', 'spline36');
+          await platform.setProperty('scale-antiring', '0.6');
+          await platform.setProperty('sharpen', '0.35');
+          await platform.setProperty('deband', 'no');
+          break;
+        case 2: // 细节复原 · 高质量（线条细化 + 高锐度 CAS）
+          shaders.add(await _extractShaderAsset('assets/shaders/anime4k_hq_clamp.glsl', 'anime4k_hq_clamp.glsl'));
+          shaders.add(await _extractShaderAsset('assets/shaders/anime4k_hq_restore.glsl', 'anime4k_hq_restore.glsl'));
+          await platform.setProperty('scale', 'ewa_lanczossharp');
+          await platform.setProperty('dscale', 'ewa_lanczos');
+          await platform.setProperty('cscale', 'ewa_lanczossharp');
+          await platform.setProperty('scale-antiring', '0.7');
+          await platform.setProperty('sharpen', '0.38');
+          await platform.setProperty('deband', 'yes');
+          break;
+        case 3: // 强化细节复原 · 快速（高锐利零涂抹）
+          shaders.add(await _extractShaderAsset('assets/shaders/anime4k_sharp_restore.glsl', 'anime4k_sharp_restore.glsl'));
+          await platform.setProperty('scale', 'spline36');
+          await platform.setProperty('dscale', 'ewa_lanczos');
+          await platform.setProperty('cscale', 'spline36');
+          await platform.setProperty('scale-antiring', '0.75');
+          await platform.setProperty('sharpen', '0.52');
+          await platform.setProperty('deband', 'no');
+          break;
+        case 4: // 强化细节复原 · 高质量（双通道极限锐利复原）
+          shaders.add(await _extractShaderAsset('assets/shaders/anime4k_hq_restore.glsl', 'anime4k_hq_restore.glsl'));
+          shaders.add(await _extractShaderAsset('assets/shaders/anime4k_sharp_restore.glsl', 'anime4k_sharp_restore.glsl'));
+          await platform.setProperty('scale', 'ewa_lanczossharp');
+          await platform.setProperty('dscale', 'ewa_lanczossharp');
+          await platform.setProperty('cscale', 'ewa_lanczossharp');
+          await platform.setProperty('scale-antiring', '0.8');
+          await platform.setProperty('sharpen', '0.60');
+          await platform.setProperty('deband', 'yes');
+          break;
+        default: // 0 = 关闭
+          await platform.setProperty('scale', 'bilinear');
+          await platform.setProperty('dscale', 'bilinear');
+          await platform.setProperty('cscale', 'bilinear');
+          await platform.setProperty('scale-antiring', '0');
+          await platform.setProperty('sharpen', '0');
+          await platform.setProperty('deband', 'no');
+          break;
       }
+
+      // SDR 转 HDR 逆色调映射与对比度/峰值亮度增强
+      if (_hdrTier > 0) {
+        shaders.add(await _extractShaderAsset('assets/shaders/sdr_to_hdr.glsl', 'sdr_to_hdr.glsl'));
+        final peak = _hdrTier == 1 ? '500' : (_hdrTier == 2 ? '750' : '1000');
+        final contrast = _hdrTier == 1 ? '6' : (_hdrTier == 2 ? '11' : '16');
+        final saturation = _hdrTier == 1 ? '8' : (_hdrTier == 2 ? '13' : '18');
+        final gamma = _hdrTier == 1 ? '2' : (_hdrTier == 2 ? '4' : '6');
+        final brightness = _hdrTier == 1 ? '1' : (_hdrTier == 2 ? '3' : '5');
+        await platform.setProperty('target-peak', peak);
+        await platform.setProperty('hdr-compute-peak', 'yes');
+        await platform.setProperty('contrast', contrast);
+        await platform.setProperty('saturation', saturation);
+        await platform.setProperty('gamma', gamma);
+        await platform.setProperty('brightness', brightness);
+      } else {
+        await platform.setProperty('target-peak', 'auto');
+        await platform.setProperty('hdr-compute-peak', 'auto');
+        await platform.setProperty('contrast', '0');
+        await platform.setProperty('saturation', '0');
+        await platform.setProperty('gamma', '0');
+        await platform.setProperty('brightness', '0');
+      }
+
+      final sep = Platform.isWindows ? ';' : ':';
+      await platform.setProperty('glsl-shaders', shaders.join(sep));
     } catch (_) {}
   }
 
@@ -866,44 +910,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   }
 
   void _showSuperResSheet() {
-    const items = [
-      (0, '基础 · 原生', '关闭 GLSL 着色器，双线性缩放，省电低发热'),
-      (1, '性能 · Anime4K Lite（推荐）', '单通道 GLSL：抗高光 + Sobel 线条增强锐化，流畅明显'),
-      (2, '质量 · Anime4K HQ', '双通道 GLSL：柔化降噪 + 梯度推线细化 + 抗振铃 + 去色带'),
-    ];
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => _GlassSheetContainer(
-        title: '动漫超分画质',
-        child: ListView.separated(
-          shrinkWrap: true,
-          itemCount: items.length,
-          separatorBuilder: (_, __) => const Divider(height: 1, color: Colors.white12),
-          itemBuilder: (_, i) {
-            final (tier, name, desc) = items[i];
-            final selected = _srTier == tier;
-            return ListTile(
-              title: Text(
-                name,
-                style: TextStyle(
-                  color: selected ? const Color(0xFFA394FF) : Colors.white,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                ),
-              ),
-              subtitle: Text(desc, style: const TextStyle(color: Colors.white60, fontSize: 12)),
-              trailing: selected ? const Icon(Icons.check_rounded, color: Color(0xFFA394FF)) : null,
-              onTap: () async {
-                setState(() => _srTier = tier);
-                await widget.settings.setAnimeSrTier(tier);
-                await _applySuperResolution(tier);
-                if (ctx.mounted) Navigator.of(ctx).pop();
-              },
-            );
-          },
-        ),
-      ),
-    );
+    setState(() => _showEnhancePanel = !_showEnhancePanel);
   }
 
   void _showDanmakuSheet() {
@@ -1580,10 +1587,10 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                                     onPressed: _showAudioSheet,
                                   ),
                                   IconButton(
-                                    tooltip: '超分',
+                                    tooltip: '画面增强',
                                     icon: Icon(
                                       Icons.auto_awesome_rounded,
-                                      color: _srTier == 2 ? const Color(0xFFA394FF) : Colors.white,
+                                      color: (_srTier > 0 || _hdrTier > 0) ? const Color(0xFFA394FF) : Colors.white,
                                       size: 21,
                                     ),
                                     onPressed: _showSuperResSheet,
@@ -1620,6 +1627,106 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                           ),
                         ),
                     ],
+                  ),
+                ),
+              ),
+            // 画面增强右侧毛玻璃悬浮面板（参照示例图：Anime4K 5档 + SDR 转 HDR 4档）
+            if (_showEnhancePanel)
+              Positioned(
+                top: 0,
+                bottom: 0,
+                right: 0,
+                child: SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(0, 12, 12, 12),
+                    child: SizedBox(
+                      width: 292,
+                      child: LiquidGlassBox(
+                        borderRadius: BorderRadius.circular(24),
+                        blur: 30,
+                        tint: const Color(0xD612151E),
+                        padding: const EdgeInsets.fromLTRB(18, 14, 14, 18),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(Icons.auto_fix_high_rounded, color: Colors.white, size: 19),
+                                const SizedBox(width: 8),
+                                const Text(
+                                  '画面增强',
+                                  style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800),
+                                ),
+                                const Spacer(),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 20),
+                                  onPressed: () => setState(() => _showEnhancePanel = false),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 16),
+                            _EnhanceDropdownRow(
+                              label: 'Anime4K',
+                              valueLabel: AppSettings.animeSrLabelFor(_srTier),
+                              options: const [
+                                (0, '关闭'),
+                                (1, '细节复原 · 快速'),
+                                (2, '细节复原 · 高质量'),
+                                (3, '强化细节复原 · 快速'),
+                                (4, '强化细节复原 · 高质量'),
+                              ],
+                              selectedValue: _srTier,
+                              onSelected: (v) async {
+                                setState(() => _srTier = v);
+                                await widget.settings.setAnimeSrTier(v);
+                                await _applyVideoEnhancements();
+                              },
+                            ),
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 14),
+                              child: Divider(height: 1, color: Colors.white12),
+                            ),
+                            _EnhanceDropdownRow(
+                              label: 'SDR 转 HDR',
+                              valueLabel: AppSettings.sdrToHdrLabelFor(_hdrTier),
+                              options: const [
+                                (0, '关闭'),
+                                (1, '低 · 500 nit'),
+                                (2, '中 · 750 nit'),
+                                (3, '高 · 1000 nit'),
+                              ],
+                              selectedValue: _hdrTier,
+                              onSelected: (v) async {
+                                setState(() => _hdrTier = v);
+                                await widget.settings.setSdrToHdrTier(v);
+                                await _applyVideoEnhancements();
+                              },
+                            ),
+                            const SizedBox(height: 16),
+                            Row(
+                              children: [
+                                Container(
+                                  width: 7,
+                                  height: 7,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: (_srTier > 0 || _hdrTier > 0)
+                                        ? const Color(0xFF4ADE80)
+                                        : Colors.white30,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  (_srTier > 0 || _hdrTier > 0) ? '已生效' : '未启用增强',
+                                  style: const TextStyle(color: Colors.white60, fontSize: 12.5, fontWeight: FontWeight.w600),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -1717,6 +1824,94 @@ class _GlassSheetContainer extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _EnhanceDropdownRow extends StatelessWidget {
+  final String label;
+  final String valueLabel;
+  final List<(int, String)> options;
+  final int selectedValue;
+  final ValueChanged<int> onSelected;
+
+  const _EnhanceDropdownRow({
+    required this.label,
+    required this.valueLabel,
+    required this.options,
+    required this.selectedValue,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Text(
+          label,
+          style: const TextStyle(color: Colors.white, fontSize: 15.5, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: PopupMenuButton<int>(
+              color: const Color(0xF01C1F2A),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+              elevation: 16,
+              offset: const Offset(0, 36),
+              onSelected: onSelected,
+              itemBuilder: (_) => [
+                for (final (val, title) in options)
+                  PopupMenuItem<int>(
+                    value: val,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 14,
+                              fontWeight: val == selectedValue ? FontWeight.w700 : FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        if (val == selectedValue) ...[
+                          const SizedBox(width: 12),
+                          const Icon(Icons.check_rounded, color: Colors.white, size: 18),
+                        ],
+                      ],
+                    ),
+                  ),
+              ],
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  color: Colors.white.withValues(alpha: 0.06),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        valueLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    const Icon(Icons.unfold_more_rounded, color: Colors.white54, size: 17),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -19,7 +19,11 @@ class AppSettings extends ChangeNotifier {
   static const _kDandanAppId = 'ir_dandan_app_id';
   static const _kDandanAppSecret = 'ir_dandan_app_secret';
   static const _kCustomSourceUrl = 'ir_custom_source_url';
-  static const _kAnimeSrTier = 'ir_anime_sr_tier'; // 0=基础, 1=性能, 2=质量
+
+  // Anime4K 超分档位（5档：0=关闭, 1=细节复原·快速, 2=细节复原·高质量, 3=强化细节复原·快速, 4=强化细节复原·高质量）
+  static const _kAnimeSrTier = 'ir_anime_sr_tier';
+  // SDR 转 HDR 转换档位（4档：0=关闭, 1=低·500 nit, 2=中·750 nit, 3=高·1000 nit）
+  static const _kSdrToHdrTier = 'ir_sdr_to_hdr_tier';
 
   // 字幕样式设置（默认无黑底，纯描边+微阴影）
   static const _kSubFontSize = 'ir_sub_font_size';
@@ -29,8 +33,11 @@ class AppSettings extends ChangeNotifier {
   static const _kSubOverrideAss = 'ir_sub_override_ass';
 
   // 首页海报轮播设置
-  static const _kCarouselSource = 'ir_carousel_source'; // 0=混合, 1=Emby片库, 2=Bangumi新番, 3=Emby收藏
+  static const _kCarouselSource = 'ir_carousel_source'; // 0=混合, 1=Emby片库, 2=Bangumi新番, 3=Emby收藏, 4=指定Emby合集
   static const _kCarouselCount = 'ir_carousel_count';
+  static const _kCarouselIntervalSec = 'ir_carousel_interval_sec';
+  static const _kCarouselViewId = 'ir_carousel_view_id';
+  static const _kCarouselViewName = 'ir_carousel_view_name';
 
   ThemeMode _themeMode = ThemeMode.dark;
   double _glassBlur = 20;
@@ -50,6 +57,7 @@ class AppSettings extends ChangeNotifier {
   String _dandanAppSecret = '';
   String _customSourceUrl = '';
   int _animeSrTier = 1;
+  int _sdrToHdrTier = 0;
 
   double _subFontSize = 44.0;
   double _subBorderSize = 2.2;
@@ -59,6 +67,9 @@ class AppSettings extends ChangeNotifier {
 
   int _carouselSource = 0;
   int _carouselCount = 5;
+  int _carouselIntervalSec = 5;
+  String _carouselViewId = '';
+  String _carouselViewName = '';
 
   ThemeMode get themeMode => _themeMode;
   double get glassBlur => _glassBlur;
@@ -78,6 +89,7 @@ class AppSettings extends ChangeNotifier {
   String get dandanAppSecret => _dandanAppSecret;
   String get customSourceUrl => _customSourceUrl;
   int get animeSrTier => _animeSrTier;
+  int get sdrToHdrTier => _sdrToHdrTier;
 
   double get subFontSize => _subFontSize;
   double get subBorderSize => _subBorderSize;
@@ -87,6 +99,9 @@ class AppSettings extends ChangeNotifier {
 
   int get carouselSource => _carouselSource;
   int get carouselCount => _carouselCount;
+  int get carouselIntervalSec => _carouselIntervalSec;
+  String get carouselViewId => _carouselViewId;
+  String get carouselViewName => _carouselViewName;
 
   String get carouselSourceLabel {
     switch (_carouselSource) {
@@ -96,6 +111,8 @@ class AppSettings extends ChangeNotifier {
         return '仅 Bangumi 新番';
       case 3:
         return '仅 Emby 收藏';
+      case 4:
+        return _carouselViewName.isNotEmpty ? '合集：$_carouselViewName' : '指定 Emby 合集';
       default:
         return '混合（Emby 优先）';
     }
@@ -106,16 +123,38 @@ class AppSettings extends ChangeNotifier {
   bool get hasDandanAuth => _dandanAppId.isNotEmpty && _dandanAppSecret.isNotEmpty;
   bool get hasCustomSource => _customSourceUrl.isNotEmpty;
 
-  String get animeSrLabel {
-    switch (_animeSrTier) {
+  static String animeSrLabelFor(int tier) {
+    switch (tier) {
       case 0:
-        return '基础';
+        return '关闭';
+      case 1:
+        return '细节复原 · 快速';
       case 2:
-        return '质量';
+        return '细节复原 · 高质量';
+      case 3:
+        return '强化细节复原 · 快速';
+      case 4:
+        return '强化细节复原 · 高质量';
       default:
-        return '性能';
+        return '细节复原 · 快速';
     }
   }
+
+  static String sdrToHdrLabelFor(int tier) {
+    switch (tier) {
+      case 1:
+        return '低 · 500 nit';
+      case 2:
+        return '中 · 750 nit';
+      case 3:
+        return '高 · 1000 nit';
+      default:
+        return '关闭';
+    }
+  }
+
+  String get animeSrLabel => animeSrLabelFor(_animeSrTier);
+  String get sdrToHdrLabel => sdrToHdrLabelFor(_sdrToHdrTier);
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -143,15 +182,19 @@ class AppSettings extends ChangeNotifier {
     _dandanAppId = prefs.getString(_kDandanAppId) ?? '';
     _dandanAppSecret = prefs.getString(_kDandanAppSecret) ?? '';
     _customSourceUrl = prefs.getString(_kCustomSourceUrl) ?? '';
-    _animeSrTier = (prefs.getInt(_kAnimeSrTier) ?? 1).clamp(0, 2);
+    _animeSrTier = (prefs.getInt(_kAnimeSrTier) ?? 1).clamp(0, 4);
+    _sdrToHdrTier = (prefs.getInt(_kSdrToHdrTier) ?? 0).clamp(0, 3);
 
     _subFontSize = (prefs.getDouble(_kSubFontSize) ?? 44.0).clamp(24.0, 72.0);
     _subBorderSize = (prefs.getDouble(_kSubBorderSize) ?? 2.2).clamp(0.0, 6.0);
     _subPos = (prefs.getDouble(_kSubPos) ?? 95.0).clamp(60.0, 100.0);
     _subShadowOffset = (prefs.getDouble(_kSubShadowOffset) ?? 1.0).clamp(0.0, 4.0);
     _subOverrideAss = prefs.getBool(_kSubOverrideAss) ?? false;
-    _carouselSource = (prefs.getInt(_kCarouselSource) ?? 0).clamp(0, 3);
+    _carouselSource = (prefs.getInt(_kCarouselSource) ?? 0).clamp(0, 4);
     _carouselCount = (prefs.getInt(_kCarouselCount) ?? 5).clamp(3, 10);
+    _carouselIntervalSec = (prefs.getInt(_kCarouselIntervalSec) ?? 5).clamp(3, 15);
+    _carouselViewId = prefs.getString(_kCarouselViewId) ?? '';
+    _carouselViewName = prefs.getString(_kCarouselViewName) ?? '';
     notifyListeners();
   }
 
@@ -278,10 +321,17 @@ class AppSettings extends ChangeNotifier {
   }
 
   Future<void> setAnimeSrTier(int tier) async {
-    _animeSrTier = tier.clamp(0, 2);
+    _animeSrTier = tier.clamp(0, 4);
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kAnimeSrTier, _animeSrTier);
+  }
+
+  Future<void> setSdrToHdrTier(int tier) async {
+    _sdrToHdrTier = tier.clamp(0, 3);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_kSdrToHdrTier, _sdrToHdrTier);
   }
 
   Future<void> setSubFontSize(double value) async {
@@ -335,9 +385,20 @@ class AppSettings extends ChangeNotifier {
   }
 
   Future<void> setCarouselSource(int source) async {
-    _carouselSource = source.clamp(0, 3);
+    _carouselSource = source.clamp(0, 4);
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_kCarouselSource, _carouselSource);
+  }
+
+  Future<void> setCarouselView({required String id, required String name}) async {
+    _carouselViewId = id.trim();
+    _carouselViewName = name.trim();
+    _carouselSource = _carouselViewId.isNotEmpty ? 4 : 0;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kCarouselViewId, _carouselViewId);
+    await prefs.setString(_kCarouselViewName, _carouselViewName);
     await prefs.setInt(_kCarouselSource, _carouselSource);
   }
 
@@ -346,5 +407,12 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kCarouselCount, _carouselCount);
+  }
+
+  Future<void> setCarouselIntervalSec(int seconds) async {
+    _carouselIntervalSec = seconds.clamp(3, 15);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_kCarouselIntervalSec, _carouselIntervalSec);
   }
 }

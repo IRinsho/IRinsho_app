@@ -45,13 +45,21 @@ class _AnimePageState extends State<AnimePage> {
   bool _bgmLoading = true;
   String? _bgmError;
 
-  // Emby state
+  // Emby state & caches (prevents re-fetching & reduces jank on tab switch)
   List<EmbyMediaItem> _embyItems = const [];
   List<EmbyMediaItem> _resumeItems = const [];
   List<EmbyMediaItem> _favorites = const [];
   List<EmbyView> _views = const [];
+  final Map<String, List<EmbyMediaItem>> _viewItemsCache = {};
+  List<EmbyMediaItem> _carouselViewItems = const [];
   int _pingMs = -1;
   bool _embyLoading = false;
+
+  bool get _isDark => Theme.of(context).brightness == Brightness.dark;
+  Color get _pageBg => _isDark ? const Color(0xFF0A0C14) : const Color(0xFFF4F6FB);
+  Color get _fgColor => _isDark ? Colors.white : const Color(0xFF111827);
+  Color get _subFgColor => _isDark ? Colors.white60 : const Color(0xFF4B5563);
+  Color get _cardTint => _isDark ? const Color(0x80151A2C) : const Color(0xCCFFFFFF);
 
   @override
   void initState() {
@@ -60,6 +68,9 @@ class _AnimePageState extends State<AnimePage> {
     _loadKazumiRules();
     if (widget.settings.hasEmbyConfig) {
       _loadEmbyAll();
+      if (widget.settings.carouselSource == 4 && widget.settings.carouselViewId.isNotEmpty) {
+        _loadCarouselCollection(widget.settings.carouselViewId);
+      }
     }
     _startHeroTimer();
   }
@@ -73,23 +84,55 @@ class _AnimePageState extends State<AnimePage> {
 
   void _startHeroTimer() {
     _heroTimer?.cancel();
-    _heroTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+    final intervalSec = widget.settings.carouselIntervalSec.clamp(3, 15);
+    _heroTimer = Timer.periodic(Duration(seconds: intervalSec), (_) {
       if (!mounted || _tab != 0 || !_heroController.hasClients) return;
       final slides = _buildHeroSlides();
       if (slides.length <= 1) return;
       final next = (_heroIndex + 1) % slides.length;
-      _heroController.animateToPage(
-        next,
-        duration: const Duration(milliseconds: 520),
-        curve: Curves.easeOutCubic,
-      );
+      try {
+        _heroController.animateToPage(
+          next,
+          duration: const Duration(milliseconds: 520),
+          curve: Curves.easeOutCubic,
+        );
+      } catch (_) {}
     });
   }
 
   Future<void> _loadKazumiRules() async {
-    final rules = await KazumiRuleService.loadRules();
-    if (!mounted) return;
-    setState(() => _kazumiRules = rules);
+    try {
+      final rules = await KazumiRuleService.loadRules();
+      if (!mounted) return;
+      setState(() => _kazumiRules = rules);
+    } catch (_) {}
+  }
+
+  Future<void> _loadCarouselCollection(String viewId) async {
+    final s = widget.settings;
+    if (!s.hasEmbyConfig || viewId.isEmpty) return;
+    if (_viewItemsCache.containsKey(viewId)) {
+      if (mounted) setState(() => _carouselViewItems = _viewItemsCache[viewId]!);
+      return;
+    }
+    try {
+      final items = await EmbyService.fetchLibrary(
+        serverUrl: s.embyServerUrl,
+        apiKey: s.embyApiKey,
+        userId: s.embyUserId,
+        animeOnly: false,
+        parentId: viewId,
+      );
+      if (!mounted) return;
+      setState(() {
+        _viewItemsCache[viewId] = items;
+        _carouselViewItems = items;
+        _heroIndex = 0;
+      });
+      if (_heroController.hasClients) {
+        _heroController.jumpToPage(0);
+      }
+    } catch (_) {}
   }
 
   List<_HeroSlide> _buildHeroSlides() {
@@ -142,6 +185,11 @@ class _AnimePageState extends State<AnimePage> {
         break;
       case 3: // 仅 Emby 收藏
         addEmbyList(_favorites);
+        break;
+      case 4: // 指定 Emby 媒体库合集（如追番合集）
+        final cached = _viewItemsCache[s.carouselViewId];
+        addEmbyList(cached ?? _carouselViewItems);
+        if (slides.isEmpty) addEmbyList(_embyItems);
         break;
       default: // 0=混合（Emby 优先，不足用 Bangumi 补齐）
         addEmbyList(_embyItems);
@@ -402,26 +450,12 @@ class _AnimePageState extends State<AnimePage> {
     ];
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0A0C14),
+      backgroundColor: _pageBg,
       extendBody: true,
-      body: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 240),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
-        transitionBuilder: (child, anim) => FadeTransition(
-          opacity: anim,
-          child: SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(0, 0.015),
-              end: Offset.zero,
-            ).animate(anim),
-            child: child,
-          ),
-        ),
-        child: KeyedSubtree(
-          key: ValueKey(_tab),
-          child: pages[_tab],
-        ),
+      // 使用 IndexedStack 保持各 Tab 滚动位置与缓存，切换 0ms 无卡顿、不重复拉取网络数据
+      body: IndexedStack(
+        index: _tab,
+        children: pages,
       ),
       bottomNavigationBar: SafeArea(
         minimum: const EdgeInsets.fromLTRB(18, 0, 18, 12),
@@ -1086,169 +1120,271 @@ class _AnimePageState extends State<AnimePage> {
       bottom: false,
       child: ListenableBuilder(
         listenable: s,
-        builder: (_, __) => ListView(
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 114),
-          children: [
-            Row(
-              children: [
-                _CircleBlurBtn(icon: Icons.arrow_back_ios_new_rounded, onTap: () => Navigator.of(context).pop()),
-                const SizedBox(width: 12),
-                const Text('我的', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
-              ],
-            ),
-            const SizedBox(height: 16),
-            LiquidGlassBox(
-              borderRadius: BorderRadius.circular(20),
-              tint: const Color(0x80161B2E),
-              padding: const EdgeInsets.all(16),
-              child: Row(
+        builder: (c, __) {
+          final isDark = Theme.of(c).brightness == Brightness.dark;
+          final fg = isDark ? Colors.white : const Color(0xFF111827);
+          final sub = isDark ? Colors.white54 : const Color(0xFF6B7280);
+          final div = isDark ? Colors.white12 : const Color(0x14000000);
+          final chev = isDark ? Colors.white38 : const Color(0xFF9CA3AF);
+
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 114),
+            children: [
+              Row(
                 children: [
-                  const CircleAvatar(
-                    radius: 26,
-                    backgroundColor: Color(0xFF282E4A),
-                    child: Icon(Icons.person_rounded, color: Colors.white),
-                  ),
-                  const SizedBox(width: 14),
-                  const Expanded(
-                    child: Text('IRinsho', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800)),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.10),
-                      borderRadius: BorderRadius.circular(999),
+                  _CircleBlurBtn(icon: Icons.arrow_back_ios_new_rounded, onTap: () => Navigator.of(context).pop()),
+                  const SizedBox(width: 12),
+                  Text('我的', style: TextStyle(color: fg, fontSize: 22, fontWeight: FontWeight.w800)),
+                ],
+              ),
+              const SizedBox(height: 16),
+              LiquidGlassBox(
+                borderRadius: BorderRadius.circular(22),
+                tint: isDark ? const Color(0x80161B2E) : const Color(0xE8FFFFFF),
+                borderOpacity: isDark ? 0.24 : 0.65,
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 26,
+                      backgroundColor: isDark ? const Color(0xFF282E4A) : const Color(0xFFEEF2FF),
+                      child: Icon(Icons.person_rounded, color: isDark ? Colors.white : const Color(0xFF4F46E5)),
                     ),
-                    child: Text(
-                      s.hasEmbyConfig ? 'Emby 已连接' : '离线模式',
-                      style: const TextStyle(color: Colors.white70, fontSize: 11.5, fontWeight: FontWeight.w600),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Text('IRinsho', style: TextStyle(color: fg, fontSize: 18, fontWeight: FontWeight.w800)),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: isDark ? Colors.white.withValues(alpha: 0.10) : const Color(0xFFEEF2F7),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        s.hasEmbyConfig ? 'Emby 已连接' : '离线模式',
+                        style: TextStyle(color: isDark ? Colors.white70 : const Color(0xFF374151), fontSize: 11.5, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+              Padding(
+                padding: const EdgeInsets.only(left: 6, bottom: 8),
+                child: Text('播放设置', style: TextStyle(color: sub, fontSize: 12.5, fontWeight: FontWeight.w600)),
+              ),
+              _SettingGroupCard(
+                children: [
+                  ListTile(
+                    leading: const _BlueIconBadge(icon: Icons.auto_fix_high_rounded),
+                    title: Text('画面增强（Anime4K / HDR）', style: TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.w600)),
+                    subtitle: Text(
+                      '超分：${s.animeSrLabel} · HDR：${s.sdrToHdrLabel}',
+                      style: TextStyle(color: sub, fontSize: 12),
+                    ),
+                    trailing: Icon(Icons.chevron_right_rounded, color: chev),
+                    onTap: () => showModalBottomSheet<void>(
+                      context: context,
+                      backgroundColor: Colors.transparent,
+                      builder: (ctx) => ListenableBuilder(
+                        listenable: s,
+                        builder: (sc, __) {
+                          final sd = Theme.of(sc).brightness == Brightness.dark;
+                          final sfg = sd ? Colors.white : const Color(0xFF111827);
+                          final ssub = sd ? Colors.white70 : const Color(0xFF4B5563);
+                          final sBg = sd ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFEEF1F7);
+                          return SafeArea(
+                            child: Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: LiquidGlassBox(
+                                borderRadius: BorderRadius.circular(24),
+                                blur: 28,
+                                tint: sd ? const Color(0xC8121626) : const Color(0xF2FFFFFF),
+                                padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('画面增强默认配置', style: TextStyle(color: sfg, fontSize: 17, fontWeight: FontWeight.w800)),
+                                    const SizedBox(height: 12),
+                                    Text('Anime4K（锐利线条复原）', style: TextStyle(color: ssub, fontSize: 13, fontWeight: FontWeight.w600)),
+                                    const SizedBox(height: 8),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: [
+                                        for (int i = 0; i <= 4; i++)
+                                          ChoiceChip(
+                                            label: Text(AppSettings.animeSrLabelFor(i)),
+                                            selected: s.animeSrTier == i,
+                                            showCheckmark: false,
+                                            selectedColor: const Color(0xFF3B82F6),
+                                            backgroundColor: sBg,
+                                            labelStyle: TextStyle(
+                                              color: s.animeSrTier == i ? Colors.white : ssub,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                            side: BorderSide.none,
+                                            onSelected: (_) => s.setAnimeSrTier(i),
+                                          ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 14),
+                                    Text('SDR 转 HDR', style: TextStyle(color: ssub, fontSize: 13, fontWeight: FontWeight.w600)),
+                                    const SizedBox(height: 8),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: [
+                                        for (int i = 0; i <= 3; i++)
+                                          ChoiceChip(
+                                            label: Text(AppSettings.sdrToHdrLabelFor(i)),
+                                            selected: s.sdrToHdrTier == i,
+                                            showCheckmark: false,
+                                            selectedColor: const Color(0xFF2563EB),
+                                            backgroundColor: sBg,
+                                            labelStyle: TextStyle(
+                                              color: s.sdrToHdrTier == i ? Colors.white : ssub,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                            side: BorderSide.none,
+                                            onSelected: (_) => s.setSdrToHdrTier(i),
+                                          ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  Divider(height: 1, color: div),
+                  ListTile(
+                    leading: const _BlueIconBadge(icon: Icons.subtitles_rounded),
+                    title: Text('字幕设置', style: TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.w600)),
+                    subtitle: Text(
+                      '字号 ${s.subFontSize.round()} · 描边 ${s.subBorderSize.toStringAsFixed(1)} · 位置 ${s.subPos.round()}%（无黑底）',
+                      style: TextStyle(color: sub, fontSize: 12),
+                    ),
+                    trailing: Icon(Icons.chevron_right_rounded, color: chev),
+                    onTap: _openSubtitleSettingsSheet,
+                  ),
+                  Divider(height: 1, color: div),
+                  ListTile(
+                    leading: const _BlueIconBadge(icon: Icons.view_carousel_rounded),
+                    title: Text('首页轮播设置', style: TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.w600)),
+                    subtitle: Text(
+                      '来源：${s.carouselSourceLabel} · ${s.carouselCount} 张 · ${s.carouselIntervalSec} 秒/张',
+                      style: TextStyle(color: sub, fontSize: 12),
+                    ),
+                    trailing: Icon(Icons.chevron_right_rounded, color: chev),
+                    onTap: _openCarouselSettingsSheet,
+                  ),
+                  Divider(height: 1, color: div),
+                  ListTile(
+                    leading: const _BlueIconBadge(icon: Icons.contrast_rounded),
+                    title: Text('外观主题', style: TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.w600)),
+                    subtitle: Text('切换黑白深浅外观或跟随系统', style: TextStyle(color: sub, fontSize: 12)),
+                    trailing: SegmentedButton<ThemeMode>(
+                      showSelectedIcon: false,
+                      style: const ButtonStyle(
+                        visualDensity: VisualDensity.compact,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      segments: const [
+                        ButtonSegment(value: ThemeMode.light, label: Text('浅色', style: TextStyle(fontSize: 11))),
+                        ButtonSegment(value: ThemeMode.dark, label: Text('深色', style: TextStyle(fontSize: 11))),
+                        ButtonSegment(value: ThemeMode.system, label: Text('系统', style: TextStyle(fontSize: 11))),
+                      ],
+                      selected: {s.themeMode},
+                      onSelectionChanged: (v) => s.setThemeMode(v.first),
+                    ),
+                  ),
+                  Divider(height: 1, color: div),
+                  SwitchListTile(
+                    secondary: const _BlueIconBadge(icon: Icons.comment_rounded),
+                    title: Text('默认开启弹幕', style: TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.w600)),
+                    value: s.danmakuEnabled,
+                    onChanged: s.setDanmakuEnabled,
+                  ),
+                  Divider(height: 1, color: div),
+                  SwitchListTile(
+                    secondary: const _BlueIconBadge(icon: Icons.filter_list_rounded),
+                    title: Text('Emby 仅检索动漫', style: TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.w600)),
+                    value: s.embyAnimeOnly,
+                    onChanged: (v) async {
+                      await s.setEmbyAnimeOnly(v);
+                      _loadEmbyAll();
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              Padding(
+                padding: const EdgeInsets.only(left: 6, bottom: 8),
+                child: Text('服务与数据（敏感值已加密显示）', style: TextStyle(color: sub, fontSize: 12.5, fontWeight: FontWeight.w600)),
+              ),
+              _SettingGroupCard(
+                children: [
+                  ListTile(
+                    leading: const _BlueIconBadge(icon: Icons.image_search_rounded),
+                    title: Text('TMDB API Key', style: TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.w600)),
+                    subtitle: Text(
+                      maskSecretValue(s.tmdbApiKey, emptyText: '未配置（简体中文优先，回退日语/英语/服务器）'),
+                      style: TextStyle(color: sub, fontSize: 12),
+                    ),
+                    trailing: Icon(Icons.chevron_right_rounded, color: chev),
+                    onTap: () => _editSingleValue(
+                      'TMDB API Key',
+                      s.tmdbApiKey,
+                      isSecret: true,
+                      onSave: (v) async {
+                        TmdbService.clearMemoryCache();
+                        await s.setTmdbApiKey(v);
+                      },
+                    ),
+                  ),
+                  Divider(height: 1, color: div),
+                  ListTile(
+                    leading: const _BlueIconBadge(icon: Icons.extension_rounded),
+                    title: Text('Kazumi JSON 规则导入', style: TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.w600)),
+                    subtitle: Text(
+                      _kazumiRules.isEmpty
+                          ? '未导入（支持自定义链接或粘贴 JSON）'
+                          : '已导入 ${_kazumiRules.length} 条自定义规则',
+                      style: TextStyle(color: sub, fontSize: 12),
+                    ),
+                    trailing: Icon(Icons.chevron_right_rounded, color: chev),
+                    onTap: _openKazumiRulesSheet,
+                  ),
+                  Divider(height: 1, color: div),
+                  ListTile(
+                    leading: const _BlueIconBadge(icon: Icons.cloud_queue_rounded),
+                    title: Text('自定义在线源 API', style: TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.w600)),
+                    subtitle: Text(
+                      maskSecretValue(s.customSourceUrl, emptyText: '未配置'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: sub, fontSize: 12),
+                    ),
+                    trailing: Icon(Icons.chevron_right_rounded, color: chev),
+                    onTap: () => _editSingleValue(
+                      '自定义在线源 API',
+                      s.customSourceUrl,
+                      isSecret: true,
+                      onSave: s.setCustomSourceUrl,
                     ),
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 20),
-            const Padding(
-              padding: EdgeInsets.only(left: 6, bottom: 8),
-              child: Text('播放设置', style: TextStyle(color: Colors.white54, fontSize: 12.5)),
-            ),
-            _SettingGroupCard(
-              children: [
-                ListTile(
-                  leading: const _BlueIconBadge(icon: Icons.auto_awesome_rounded),
-                  title: const Text('超分画质档位', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
-                  subtitle: Text('当前：${s.animeSrLabel}（基础 / 性能 / 质量）', style: const TextStyle(color: Colors.white54, fontSize: 12)),
-                  trailing: SegmentedButton<int>(
-                    showSelectedIcon: false,
-                    segments: const [
-                      ButtonSegment(value: 0, label: Text('基础', style: TextStyle(fontSize: 11))),
-                      ButtonSegment(value: 1, label: Text('性能', style: TextStyle(fontSize: 11))),
-                      ButtonSegment(value: 2, label: Text('质量', style: TextStyle(fontSize: 11))),
-                    ],
-                    selected: {s.animeSrTier},
-                    onSelectionChanged: (v) => s.setAnimeSrTier(v.first),
-                  ),
-                ),
-                const Divider(height: 1, color: Colors.white12),
-                ListTile(
-                  leading: const _BlueIconBadge(icon: Icons.subtitles_rounded),
-                  title: const Text('字幕设置', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
-                  subtitle: Text(
-                    '字号 ${s.subFontSize.round()} · 描边 ${s.subBorderSize.toStringAsFixed(1)} · 位置 ${s.subPos.round()}%（无黑底）',
-                    style: const TextStyle(color: Colors.white54, fontSize: 12),
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white38),
-                  onTap: _openSubtitleSettingsSheet,
-                ),
-                const Divider(height: 1, color: Colors.white12),
-                ListTile(
-                  leading: const _BlueIconBadge(icon: Icons.view_carousel_rounded),
-                  title: const Text('首页轮播设置', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
-                  subtitle: Text(
-                    '来源：${s.carouselSourceLabel} · 数量 ${s.carouselCount} 张',
-                    style: const TextStyle(color: Colors.white54, fontSize: 12),
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white38),
-                  onTap: _openCarouselSettingsSheet,
-                ),
-                const Divider(height: 1, color: Colors.white12),
-                SwitchListTile(
-                  secondary: const _BlueIconBadge(icon: Icons.comment_rounded),
-                  title: const Text('默认开启弹幕', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
-                  value: s.danmakuEnabled,
-                  onChanged: s.setDanmakuEnabled,
-                ),
-                const Divider(height: 1, color: Colors.white12),
-                SwitchListTile(
-                  secondary: const _BlueIconBadge(icon: Icons.filter_list_rounded),
-                  title: const Text('Emby 仅检索动漫', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
-                  value: s.embyAnimeOnly,
-                  onChanged: (v) async {
-                    await s.setEmbyAnimeOnly(v);
-                    _loadEmbyAll();
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-            const Padding(
-              padding: EdgeInsets.only(left: 6, bottom: 8),
-              child: Text('服务与数据（敏感值已加密显示）', style: TextStyle(color: Colors.white54, fontSize: 12.5)),
-            ),
-            _SettingGroupCard(
-              children: [
-                ListTile(
-                  leading: const _BlueIconBadge(icon: Icons.image_search_rounded),
-                  title: const Text('TMDB API Key', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
-                  subtitle: Text(
-                    maskSecretValue(s.tmdbApiKey, emptyText: '未配置（简体中文优先，回退日语/英语/服务器）'),
-                    style: const TextStyle(color: Colors.white54, fontSize: 12),
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white38),
-                  onTap: () => _editSingleValue(
-                    'TMDB API Key',
-                    s.tmdbApiKey,
-                    isSecret: true,
-                    onSave: (v) async {
-                      TmdbService.clearMemoryCache();
-                      await s.setTmdbApiKey(v);
-                    },
-                  ),
-                ),
-                const Divider(height: 1, color: Colors.white12),
-                ListTile(
-                  leading: const _BlueIconBadge(icon: Icons.extension_rounded),
-                  title: const Text('Kazumi JSON 规则导入', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
-                  subtitle: Text(
-                    _kazumiRules.isEmpty
-                        ? '未导入（支持自定义链接或粘贴 JSON）'
-                        : '已导入 ${_kazumiRules.length} 条自定义规则',
-                    style: const TextStyle(color: Colors.white54, fontSize: 12),
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white38),
-                  onTap: _openKazumiRulesSheet,
-                ),
-                const Divider(height: 1, color: Colors.white12),
-                ListTile(
-                  leading: const _BlueIconBadge(icon: Icons.cloud_queue_rounded),
-                  title: const Text('自定义在线源 API', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
-                  subtitle: Text(
-                    maskSecretValue(s.customSourceUrl, emptyText: '未配置'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white54, fontSize: 12),
-                  ),
-                  trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white38),
-                  onTap: () => _editSingleValue(
-                    '自定义在线源 API',
-                    s.customSourceUrl,
-                    isSecret: true,
-                    onSave: s.setCustomSourceUrl,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -1307,73 +1443,131 @@ class _AnimePageState extends State<AnimePage> {
       isScrollControlled: true,
       builder: (ctx) => ListenableBuilder(
         listenable: s,
-        builder: (_, __) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: LiquidGlassBox(
-              borderRadius: BorderRadius.circular(24),
-              blur: 28,
-              tint: const Color(0xC8121626),
-              padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('首页海报轮播设置', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 12),
-                  const Text('轮播来源', style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final (code, label) in sources)
-                        ChoiceChip(
-                          label: Text(label),
-                          selected: s.carouselSource == code,
-                          showCheckmark: false,
-                          selectedColor: const Color(0xFF3B82F6),
-                          backgroundColor: Colors.white.withValues(alpha: 0.08),
-                          labelStyle: TextStyle(
-                            color: s.carouselSource == code ? Colors.white : Colors.white70,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
+        builder: (c, __) {
+          final isDark = Theme.of(c).brightness == Brightness.dark;
+          final fg = isDark ? Colors.white : const Color(0xFF111827);
+          final sub = isDark ? Colors.white70 : const Color(0xFF4B5563);
+          final chipBg = isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFEEF1F7);
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: LiquidGlassBox(
+                borderRadius: BorderRadius.circular(24),
+                blur: 28,
+                tint: isDark ? const Color(0xC8121626) : const Color(0xF0FFFFFF),
+                padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('首页海报轮播设置', style: TextStyle(color: fg, fontSize: 17, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 12),
+                    Text('轮播来源', style: TextStyle(color: sub, fontSize: 13, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final (code, label) in sources)
+                          ChoiceChip(
+                            label: Text(label),
+                            selected: s.carouselSource == code,
+                            showCheckmark: false,
+                            selectedColor: const Color(0xFF3B82F6),
+                            backgroundColor: chipBg,
+                            labelStyle: TextStyle(
+                              color: s.carouselSource == code ? Colors.white : sub,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            side: BorderSide.none,
+                            onSelected: (_) async {
+                              await s.setCarouselSource(code);
+                              if (mounted) {
+                                setState(() => _heroIndex = 0);
+                                if (_heroController.hasClients) _heroController.jumpToPage(0);
+                              }
+                            },
                           ),
-                          side: BorderSide.none,
-                          onSelected: (_) async {
-                            await s.setCarouselSource(code);
-                            if (mounted) {
-                              setState(() => _heroIndex = 0);
-                              if (_heroController.hasClients) _heroController.jumpToPage(0);
-                            }
-                          },
-                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    if (_views.isNotEmpty) ...[
+                      Text('指定 Emby 合集作为轮播源', style: TextStyle(color: sub, fontSize: 13, fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final v in _views)
+                            ChoiceChip(
+                              label: Text(v.name),
+                              selected: s.carouselSource == 4 && s.carouselViewId == v.id,
+                              showCheckmark: false,
+                              selectedColor: const Color(0xFF2563EB),
+                              backgroundColor: chipBg,
+                              labelStyle: TextStyle(
+                                color: (s.carouselSource == 4 && s.carouselViewId == v.id) ? Colors.white : sub,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              side: BorderSide.none,
+                              onSelected: (_) async {
+                                await s.setCarouselView(id: v.id, name: v.name);
+                                await _loadCarouselCollection(v.id);
+                                if (mounted) {
+                                  setState(() => _heroIndex = 0);
+                                  if (_heroController.hasClients) _heroController.jumpToPage(0);
+                                }
+                              },
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
                     ],
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      const Text('轮播数量', style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w600)),
-                      const Spacer(),
-                      Text('${s.carouselCount} 张', style: const TextStyle(color: Color(0xFF60A5FA), fontSize: 13, fontWeight: FontWeight.w700)),
-                    ],
-                  ),
-                  Slider(
-                    value: s.carouselCount.toDouble(),
-                    min: 3,
-                    max: 10,
-                    divisions: 7,
-                    label: '${s.carouselCount}',
-                    onChanged: (v) async {
-                      await s.setCarouselCount(v.round());
-                      if (mounted) setState(() => _heroIndex = 0);
-                    },
-                  ),
-                ],
+                    Row(
+                      children: [
+                        Text('轮播数量', style: TextStyle(color: sub, fontSize: 13, fontWeight: FontWeight.w600)),
+                        const Spacer(),
+                        Text('${s.carouselCount} 张', style: const TextStyle(color: Color(0xFF3B82F6), fontSize: 13, fontWeight: FontWeight.w700)),
+                      ],
+                    ),
+                    Slider(
+                      value: s.carouselCount.toDouble(),
+                      min: 3,
+                      max: 10,
+                      divisions: 7,
+                      label: '${s.carouselCount}',
+                      onChanged: (v) async {
+                        await s.setCarouselCount(v.round());
+                        if (mounted) setState(() => _heroIndex = 0);
+                      },
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Text('自动切换间隔', style: TextStyle(color: sub, fontSize: 13, fontWeight: FontWeight.w600)),
+                        const Spacer(),
+                        Text('${s.carouselIntervalSec} 秒', style: const TextStyle(color: Color(0xFF3B82F6), fontSize: 13, fontWeight: FontWeight.w700)),
+                      ],
+                    ),
+                    Slider(
+                      value: s.carouselIntervalSec.toDouble(),
+                      min: 3,
+                      max: 15,
+                      divisions: 12,
+                      label: '${s.carouselIntervalSec}s',
+                      onChanged: (v) async {
+                        await s.setCarouselIntervalSec(v.round());
+                        _startHeroTimer();
+                      },
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -1936,11 +2130,12 @@ class _SettingGroupCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return LiquidGlassBox(
-      borderRadius: BorderRadius.circular(18),
-      tint: const Color(0x7A151A2C),
-      blur: 20,
-      borderOpacity: 0.24,
+      borderRadius: BorderRadius.circular(20),
+      tint: isDark ? const Color(0x7A151A2C) : const Color(0xDEFFFFFF),
+      blur: 22,
+      borderOpacity: isDark ? 0.24 : 0.65,
       child: Column(children: children),
     );
   }
@@ -2601,6 +2796,12 @@ class _EmbyCollectionShelfState extends State<_EmbyCollectionShelf> {
   @override
   Widget build(BuildContext context) {
     final s = widget.settings;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final titleColor = isDark ? Colors.white : const Color(0xFF111827);
+    final subColor = isDark ? Colors.white54 : const Color(0xFF6B7280);
+    final actionColor = isDark ? Colors.white70 : const Color(0xFF4B5563);
+    final placeholderColor = isDark ? const Color(0xFF181B2A) : const Color(0xFFE5E7EB);
+
     return FutureBuilder<List<EmbyMediaItem>>(
       future: _future,
       builder: (_, snap) {
@@ -2620,13 +2821,13 @@ class _EmbyCollectionShelfState extends State<_EmbyCollectionShelf> {
                       widget.view.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
+                      style: TextStyle(color: titleColor, fontSize: 18, fontWeight: FontWeight.w800),
                     ),
                   ),
                   TextButton(
                     onPressed: widget.onViewAll,
                     style: TextButton.styleFrom(
-                      foregroundColor: Colors.white70,
+                      foregroundColor: actionColor,
                       visualDensity: VisualDensity.compact,
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                     ),
@@ -2642,105 +2843,109 @@ class _EmbyCollectionShelfState extends State<_EmbyCollectionShelf> {
                 ],
               ),
             ),
-            SizedBox(
-              height: 214,
-              child: snap.connectionState == ConnectionState.waiting && items.isEmpty
-                  ? const Center(
-                      child: SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF60A5FA)),
-                      ),
-                    )
-                  : ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 18),
-                      itemCount: items.take(15).length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 11),
-                      itemBuilder: (_, i) {
-                        final item = items[i];
-                        return BounceTap(
-                          enabled: s.springMotion,
-                          onTap: () => widget.onSelectItem(item),
-                          child: SizedBox(
-                            width: 114,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(13),
-                                  child: AspectRatio(
-                                    aspectRatio: 0.68,
-                                    child: Stack(
-                                      fit: StackFit.expand,
-                                      children: [
-                                        Image.network(
-                                          EmbyService.imageUrl(s.embyServerUrl, item.id),
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (_, __, ___) => Container(color: const Color(0xFF181B2A)),
-                                        ),
-                                        if (item.communityRating > 0)
-                                          Positioned(
-                                            top: 6,
-                                            left: 6,
-                                            child: Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                              decoration: BoxDecoration(
-                                                color: Colors.black.withValues(alpha: 0.68),
-                                                borderRadius: BorderRadius.circular(999),
-                                              ),
-                                              child: Text(
-                                                item.communityRating.toStringAsFixed(1),
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 10.5,
-                                                  fontWeight: FontWeight.w800,
+            RepaintBoundary(
+              child: SizedBox(
+                height: 214,
+                child: snap.connectionState == ConnectionState.waiting && items.isEmpty
+                    ? const Center(
+                        child: SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF60A5FA)),
+                        ),
+                      )
+                    : ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        physics: const BouncingScrollPhysics(),
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        itemCount: items.take(15).length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 11),
+                        itemBuilder: (_, i) {
+                          final item = items[i];
+                          return BounceTap(
+                            enabled: s.springMotion,
+                            onTap: () => widget.onSelectItem(item),
+                            child: SizedBox(
+                              width: 114,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(13),
+                                    child: AspectRatio(
+                                      aspectRatio: 0.68,
+                                      child: Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          Image.network(
+                                            EmbyService.imageUrl(s.embyServerUrl, item.id),
+                                            fit: BoxFit.cover,
+                                            cacheWidth: 320,
+                                            errorBuilder: (_, __, ___) => Container(color: placeholderColor),
+                                          ),
+                                          if (item.communityRating > 0)
+                                            Positioned(
+                                              top: 6,
+                                              left: 6,
+                                              child: Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.black.withValues(alpha: 0.68),
+                                                  borderRadius: BorderRadius.circular(999),
+                                                ),
+                                                child: Text(
+                                                  item.communityRating.toStringAsFixed(1),
+                                                  style: const TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w800,
+                                                  ),
                                                 ),
                                               ),
                                             ),
-                                          ),
-                                        if (item.episodeCount > 0)
-                                          Positioned(
-                                            bottom: 6,
-                                            left: 6,
-                                            child: Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                              decoration: BoxDecoration(
-                                                color: Colors.black.withValues(alpha: 0.68),
-                                                borderRadius: BorderRadius.circular(999),
-                                              ),
-                                              child: Text(
-                                                '${item.episodeCount} 集',
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 10.5,
-                                                  fontWeight: FontWeight.w700,
+                                          if (item.episodeCount > 0)
+                                            Positioned(
+                                              bottom: 6,
+                                              left: 6,
+                                              child: Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.black.withValues(alpha: 0.68),
+                                                  borderRadius: BorderRadius.circular(999),
+                                                ),
+                                                child: Text(
+                                                  '${item.episodeCount} 集',
+                                                  style: const TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
                                                 ),
                                               ),
                                             ),
-                                          ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
                                   ),
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  item.displayTitle,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
-                                ),
-                                if (item.productionYear > 0)
+                                  const SizedBox(height: 6),
                                   Text(
-                                    '${item.productionYear}',
-                                    style: const TextStyle(color: Colors.white54, fontSize: 11),
+                                    item.displayTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: titleColor, fontSize: 12.5, fontWeight: FontWeight.w600),
                                   ),
-                              ],
+                                  if (item.productionYear > 0)
+                                    Text(
+                                      '${item.productionYear}',
+                                      style: TextStyle(color: subColor, fontSize: 11),
+                                    ),
+                                ],
+                              ),
                             ),
-                          ),
-                        );
-                      },
-                    ),
+                          );
+                        },
+                      ),
+              ),
             ),
           ],
         );

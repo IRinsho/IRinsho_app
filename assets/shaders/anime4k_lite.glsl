@@ -1,11 +1,11 @@
-// Anime4K Lite (Performance Tier) - Crisp Line Repair & Sharpen for libmpv
+// Anime4K Fast Detail Restore (Sharp, Zero-Smear) for libmpv
 //!HOOK MAIN
 //!BIND HOOKED
-//!DESC Anime4K-Lite (Line Repair + Sharpen)
+//!DESC Anime4K-Detail-Fast (Sharp Line Repair)
 
-#define STRENGTH 1.10
-#define CLAMP_STRENGTH 0.55
-#define LINE_DARKEN 0.24
+#define STRENGTH 1.32
+#define LINE_DARKEN 0.28
+#define ANTI_RING 0.012
 
 float luma(vec3 c) {
     return dot(c, vec3(0.299, 0.587, 0.114));
@@ -35,14 +35,14 @@ vec4 hook() {
     vec3 maxRGB = max(max(max(n, s), max(w, e)), c);
     vec3 avgCross = (n + s + w + e) * 0.25;
 
-    // 偏锐化的边缘增强（线条更实、更利落）
-    vec3 detail = (c - avgCross) * (0.60 + grad * 1.45) * STRENGTH;
+    // 偏锐利、零涂抹的高频细节增强
+    vec3 detail = (c - avgCross) * (0.72 + grad * 1.55) * STRENGTH;
     vec3 enhanced = c + detail;
+    enhanced = clamp(enhanced, minRGB - ANTI_RING, maxRGB + ANTI_RING);
 
-    enhanced = clamp(enhanced, minRGB - 0.015 * (1.0 - CLAMP_STRENGTH), maxRGB + 0.015 * (1.0 - CLAMP_STRENGTH));
-
+    // 精细线条压暗加深，提升动漫线稿利落度
     float lc = luma(c);
-    float edgeDark = smoothstep(0.09, 0.45, grad) * smoothstep(0.80, 0.14, lc);
+    float edgeDark = smoothstep(0.08, 0.42, grad) * smoothstep(0.82, 0.14, lc);
     enhanced *= (1.0 - edgeDark * LINE_DARKEN);
 
     return vec4(clamp(enhanced, 0.0, 1.0), center.a);

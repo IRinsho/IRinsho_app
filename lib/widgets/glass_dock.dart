@@ -167,15 +167,18 @@ class _GlassDockState extends State<GlassDock> with SingleTickerProviderStateMix
           animation: _ctrl,
           builder: (context, _) {
             final curvedT = widget.springMotion
-                ? const Cubic(0.18, 1.38, 0.36, 1.0).transform(_ctrl.value)
+                ? Curves.easeOutBack.transform(_ctrl.value)
                 : _ctrl.value;
+            final velocityStretch = widget.springMotion
+                ? (math.sin(_ctrl.value * math.pi) * 10.0)
+                : 0.0;
             final lensPos = _dragPos ?? (lerpDouble(_fromPos, _toPos, curvedT) ?? _toPos);
             final lensNorm = count > 1 ? lensPos / (count - 1) : 0.5;
-            final pillStretch = _dragging && widget.springMotion ? 10.0 : 0.0;
-            final pillW = slotW + 6 + pillStretch;
+            final pillStretch = (_dragging && widget.springMotion ? 12.0 : 0.0) + velocityStretch;
+            final pillW = slotW + 8 + pillStretch;
             final pillLeft = (pad + (lensPos + 0.5) * slotW - pillW / 2)
                 .clamp(pad - 2.0, dockWidth - pad - pillW + 2.0);
-            final specularIntensity = _dragging ? 1.0 : 0.42;
+            final specularIntensity = _dragging ? 1.0 : 0.52;
 
             // 使用原始 Listener 避免子项 onTap 竞争导致无法拖动；
             // 拖动过程中仅实时更新透镜与镜面高光，松手后再切换页面保证丝滑零掉帧。
@@ -195,8 +198,8 @@ class _GlassDockState extends State<GlassDock> with SingleTickerProviderStateMix
                       offset: const Offset(0, 14),
                     ),
                     BoxShadow(
-                      color: p.accent.withValues(alpha: _dragging ? 0.26 : (p.isDark ? 0.14 : 0.08)),
-                      blurRadius: _dragging ? 32 : 24,
+                      color: p.accent.withValues(alpha: _dragging ? 0.30 : (p.isDark ? 0.16 : 0.10)),
+                      blurRadius: _dragging ? 34 : 24,
                       spreadRadius: -3,
                     ),
                   ],
@@ -223,21 +226,21 @@ class _GlassDockState extends State<GlassDock> with SingleTickerProviderStateMix
                             end: Alignment.bottomRight,
                             colors: p.isDark
                                 ? [
-                                    Colors.white.withValues(alpha: 0.14),
-                                    const Color(0xA611111C),
-                                    p.accent.withValues(alpha: 0.12),
+                                    Colors.white.withValues(alpha: 0.15),
+                                    const Color(0xAE11111C),
+                                    p.accent.withValues(alpha: 0.14),
                                   ]
                                 : [
-                                    Colors.white.withValues(alpha: 0.88),
-                                    const Color(0xDCF2F2FA),
-                                    Colors.white.withValues(alpha: 0.72),
+                                    Colors.white.withValues(alpha: 0.90),
+                                    const Color(0xE0F4F6FC),
+                                    Colors.white.withValues(alpha: 0.78),
                                   ],
                           ),
                         ),
                         child: Stack(
                           clipBehavior: Clip.none,
                           children: [
-                            // 液态玻璃滑动透镜胶囊（无延迟跟随手指）
+                            // 液态玻璃滑动透镜胶囊（果冻弹性伸缩 + 无延迟跟随手指）
                             Positioned(
                               left: pillLeft,
                               top: 6,
@@ -251,43 +254,43 @@ class _GlassDockState extends State<GlassDock> with SingleTickerProviderStateMix
                                     end: Alignment.bottomCenter,
                                     colors: p.isDark
                                         ? [
-                                            Colors.white.withValues(alpha: _dragging ? 0.30 : 0.18),
-                                            p.accent.withValues(alpha: _dragging ? 0.38 : 0.26),
-                                            Colors.white.withValues(alpha: _dragging ? 0.16 : 0.06),
+                                            Colors.white.withValues(alpha: _dragging ? 0.34 : 0.22),
+                                            p.accent.withValues(alpha: _dragging ? 0.42 : 0.28),
+                                            Colors.white.withValues(alpha: _dragging ? 0.18 : 0.08),
                                           ]
                                         : [
-                                            Colors.white.withValues(alpha: 0.96),
-                                            p.accent.withValues(alpha: _dragging ? 0.22 : 0.12),
-                                            Colors.white.withValues(alpha: 0.85),
+                                            Colors.white.withValues(alpha: 0.98),
+                                            p.accent.withValues(alpha: _dragging ? 0.26 : 0.15),
+                                            Colors.white.withValues(alpha: 0.88),
                                           ],
                                   ),
                                   border: Border.all(
-                                    width: _dragging ? 1.3 : 0.95,
+                                    width: _dragging ? 1.35 : 1.0,
                                     color: p.isDark
-                                        ? Colors.white.withValues(alpha: _dragging ? 0.56 : 0.26)
-                                        : Colors.white.withValues(alpha: 0.95),
+                                        ? Colors.white.withValues(alpha: _dragging ? 0.62 : 0.30)
+                                        : Colors.white.withValues(alpha: 0.98),
                                   ),
                                   boxShadow: [
                                     BoxShadow(
-                                      color: p.accent.withValues(alpha: _dragging ? 0.44 : 0.24),
-                                      blurRadius: _dragging ? 20 : 12,
+                                      color: p.accent.withValues(alpha: _dragging ? 0.46 : 0.26),
+                                      blurRadius: _dragging ? 22 : 14,
                                       spreadRadius: -2,
                                     ),
                                   ],
                                 ),
                               ),
                             ),
-                            // 图标 + 中心放大透镜变形
+                            // 图标 + 中心放大透镜变形 + 活跃指示光点
                             Padding(
                               padding: const EdgeInsets.symmetric(horizontal: pad),
                               child: Row(
                                 children: List.generate(count, (i) {
                                   final (icon, label) = GlassDock._items[i];
                                   final dist = (i - lensPos).abs();
-                                  final focus = (1.0 - (dist / 1.25)).clamp(0.0, 1.0);
+                                  final focus = (1.0 - (dist / 1.2)).clamp(0.0, 1.0);
                                   final eased = Curves.easeOutCubic.transform(focus);
-                                  final scale = 1.0 + eased * (_dragging ? 0.30 : 0.16);
-                                  final liftY = -eased * (_dragging ? 4.2 : 1.8);
+                                  final scale = 1.0 + eased * (_dragging ? 0.30 : 0.17);
+                                  final liftY = -eased * (_dragging ? 4.4 : 2.0);
                                   final isNearest = i == lensPos.round();
                                   final activeColor = p.isDark ? Colors.white : p.accent;
                                   final idleColor = p.ink3;
@@ -313,6 +316,25 @@ class _GlassDockState extends State<GlassDock> with SingleTickerProviderStateMix
                                                   height: 1.0,
                                                   fontWeight: isNearest ? FontWeight.w700 : FontWeight.w500,
                                                   color: itemColor.withValues(alpha: 0.65 + eased * 0.35),
+                                                ),
+                                              ),
+                                              const SizedBox(height: 2),
+                                              AnimatedOpacity(
+                                                duration: const Duration(milliseconds: 220),
+                                                opacity: isNearest ? 0.92 : 0.0,
+                                                child: Container(
+                                                  width: 4,
+                                                  height: 4,
+                                                  decoration: BoxDecoration(
+                                                    shape: BoxShape.circle,
+                                                    color: p.isDark ? Colors.white : p.accent,
+                                                    boxShadow: [
+                                                      BoxShadow(
+                                                        color: p.accent.withValues(alpha: 0.65),
+                                                        blurRadius: 6,
+                                                      ),
+                                                    ],
+                                                  ),
                                                 ),
                                               ),
                                             ],
