@@ -626,4 +626,33 @@ class EmbyService {
     return '$base/Videos/$itemId/$srcId/Subtitles/$streamIndex/0/Stream.$ext'
         '?api_key=${Uri.encodeQueryComponent(apiKey)}';
   }
+
+  /// 向 Emby 服务器实时上报播放进度（确保「继续播放」即时刷新）
+  static Future<void> reportPlaybackProgress({
+    required String serverUrl,
+    required String apiKey,
+    required String itemId,
+    required int positionTicks,
+    required bool isPaused,
+    bool stopped = false,
+  }) async {
+    final base = normalizeServer(serverUrl);
+    if (base.isEmpty || apiKey.isEmpty || itemId.isEmpty) return;
+    final endpoint = stopped ? '/Sessions/Playing/Stopped' : '/Sessions/Playing/Progress';
+    final uri = Uri.parse('$base$endpoint');
+    try {
+      await http
+          .post(
+            uri,
+            headers: _headers(apiKey),
+            body: jsonEncode({
+              'ItemId': itemId,
+              'PositionTicks': positionTicks < 0 ? 0 : positionTicks,
+              'IsPaused': isPaused,
+              'PlayMethod': 'DirectPlay',
+            }),
+          )
+          .timeout(const Duration(seconds: 6));
+    } catch (_) {}
+  }
 }

@@ -833,7 +833,9 @@ class _AnimePageState extends State<AnimePage> {
                             settings: s,
                           ),
                         ),
-                      );
+                      ).then((_) {
+                        if (widget.settings.hasEmbyConfig) _loadEmbyAll();
+                      });
                     },
                     child: SizedBox(
                       width: 210,
@@ -875,58 +877,18 @@ class _AnimePageState extends State<AnimePage> {
             ),
           ),
         ],
-        // 3. 服务器合集分布（读取 Emby Views）
+        // 3. 服务器合集横向海报书架（参考图 1：标题 + 全部 > + 竖版海报/评分/真实集数/年份）
         if (_views.isNotEmpty) ...[
-          const SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(18, 22, 18, 10),
-              child: Text('服务器合集', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
-            ),
-          ),
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(18, 0, 18, 120),
-            sliver: SliverGrid(
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 12,
-                childAspectRatio: 1.55,
-              ),
-              delegate: SliverChildBuilderDelegate(
-                (_, i) {
-                  final v = _views[i];
-                  return GestureDetector(
-                    onTap: () => _openViewCollection(v),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          if (v.hasPrimaryImage)
-                            Image.network(
-                              EmbyService.imageUrl(s.embyServerUrl, v.id),
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => Container(color: const Color(0xFF1A2033)),
-                            )
-                          else
-                            Container(
-                              decoration: const BoxDecoration(
-                                gradient: LinearGradient(colors: [Color(0xFF1D243B), Color(0xFF111420)]),
-                              ),
-                            ),
-                          Container(color: Colors.black.withValues(alpha: 0.36)),
-                          Center(
-                            child: Text(v.name, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800)),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-                childCount: _views.length,
+          for (final v in _views)
+            SliverToBoxAdapter(
+              child: _EmbyCollectionShelf(
+                view: v,
+                settings: s,
+                onViewAll: () => _openViewCollection(v),
+                onSelectItem: _openDetail,
               ),
             ),
-          ),
+          const SliverToBoxAdapter(child: SizedBox(height: 118)),
         ] else
           const SliverToBoxAdapter(child: SizedBox(height: 120)),
       ],
@@ -2587,4 +2549,202 @@ class _HeroSlide {
     this.embyItem,
     this.bangumiItem,
   });
+}
+
+/* ---------------- 图 1：首页 Emby 分类横向海报书架 ---------------- */
+class _EmbyCollectionShelf extends StatefulWidget {
+  final EmbyView view;
+  final AppSettings settings;
+  final VoidCallback onViewAll;
+  final ValueChanged<EmbyMediaItem> onSelectItem;
+
+  const _EmbyCollectionShelf({
+    required this.view,
+    required this.settings,
+    required this.onViewAll,
+    required this.onSelectItem,
+  });
+
+  @override
+  State<_EmbyCollectionShelf> createState() => _EmbyCollectionShelfState();
+}
+
+class _EmbyCollectionShelfState extends State<_EmbyCollectionShelf> {
+  late Future<List<EmbyMediaItem>> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _fetch();
+  }
+
+  @override
+  void didUpdateWidget(covariant _EmbyCollectionShelf oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.view.id != widget.view.id ||
+        oldWidget.settings.embyServerUrl != widget.settings.embyServerUrl) {
+      _future = _fetch();
+    }
+  }
+
+  Future<List<EmbyMediaItem>> _fetch() {
+    final s = widget.settings;
+    return EmbyService.fetchLibrary(
+      serverUrl: s.embyServerUrl,
+      apiKey: s.embyApiKey,
+      userId: s.embyUserId,
+      animeOnly: false,
+      parentId: widget.view.id,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.settings;
+    return FutureBuilder<List<EmbyMediaItem>>(
+      future: _future,
+      builder: (_, snap) {
+        final items = snap.data ?? const [];
+        if (snap.connectionState == ConnectionState.done && items.isEmpty) {
+          return const SizedBox.shrink();
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 20, 14, 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.view.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: widget.onViewAll,
+                    style: TextButton.styleFrom(
+                      foregroundColor: Colors.white70,
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('全部', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                        SizedBox(width: 2),
+                        Icon(Icons.chevron_right_rounded, size: 17),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(
+              height: 214,
+              child: snap.connectionState == ConnectionState.waiting && items.isEmpty
+                  ? const Center(
+                      child: SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF60A5FA)),
+                      ),
+                    )
+                  : ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      itemCount: items.take(15).length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 11),
+                      itemBuilder: (_, i) {
+                        final item = items[i];
+                        return BounceTap(
+                          enabled: s.springMotion,
+                          onTap: () => widget.onSelectItem(item),
+                          child: SizedBox(
+                            width: 114,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(13),
+                                  child: AspectRatio(
+                                    aspectRatio: 0.68,
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        Image.network(
+                                          EmbyService.imageUrl(s.embyServerUrl, item.id),
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, __, ___) => Container(color: const Color(0xFF181B2A)),
+                                        ),
+                                        if (item.communityRating > 0)
+                                          Positioned(
+                                            top: 6,
+                                            left: 6,
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: Colors.black.withValues(alpha: 0.68),
+                                                borderRadius: BorderRadius.circular(999),
+                                              ),
+                                              child: Text(
+                                                item.communityRating.toStringAsFixed(1),
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        if (item.episodeCount > 0)
+                                          Positioned(
+                                            bottom: 6,
+                                            left: 6,
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: Colors.black.withValues(alpha: 0.68),
+                                                borderRadius: BorderRadius.circular(999),
+                                              ),
+                                              child: Text(
+                                                '${item.episodeCount} 集',
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  item.displayTitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w600),
+                                ),
+                                if (item.productionYear > 0)
+                                  Text(
+                                    '${item.productionYear}',
+                                    style: const TextStyle(color: Colors.white54, fontSize: 11),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        );
+      },
+    );
+  }
 }

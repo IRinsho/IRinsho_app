@@ -4,6 +4,7 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
@@ -64,6 +65,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   DateTime _loadStartedAt = DateTime.now();
 
   StreamSubscription<Duration>? _posSub;
+  StreamSubscription<Duration>? _bufSub;
   StreamSubscription<Tracks>? _tracksSub;
   StreamSubscription<Track>? _trackSub;
 
@@ -74,8 +76,11 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   late String _curMediaSourceId;
   List<EmbyStreamInfo> _curEmbySubStreams = const [];
   bool _autoPickedSub = false;
+  String? _preloadedNextId;
+  int _lastReportedSec = -1;
 
   Duration _position = Duration.zero;
+  Duration _buffered = Duration.zero;
   Duration _duration = Duration.zero;
   bool _playing = false;
   bool _buffering = true;
@@ -313,9 +318,39 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     });
   }
 
+  Future<void> _maybePreloadNext() async {
+    if (widget.episodesQueue.isEmpty || _duration <= Duration.zero) return;
+    final remaining = _duration - _position;
+    final frac = _position.inMilliseconds / _duration.inMilliseconds;
+    if (frac < 0.80 && remaining.inSeconds > 180) return;
+
+    final idx = widget.episodesQueue.indexWhere((e) => e.id == _curItemId);
+    if (idx < 0 || idx + 1 >= widget.episodesQueue.length) return;
+    final nextEp = widget.episodesQueue[idx + 1];
+    if (_preloadedNextId == nextEp.id) return;
+    _preloadedNextId = nextEp.id;
+
+    final url = EmbyService.streamUrl(
+      serverUrl: widget.settings.embyServerUrl,
+      apiKey: widget.settings.embyApiKey,
+      itemId: nextEp.id,
+    );
+    try {
+      final client = http.Client();
+      final req = http.Request('GET', Uri.parse(url));
+      req.headers['Range'] = 'bytes=0-65535';
+      final res = await client.send(req).timeout(const Duration(seconds: 6));
+      await res.stream.drain<void>();
+      client.close();
+    } catch (_) {}
+  }
+
   Future<void> _initPlayback() async {
     _player.stream.playing.listen((v) {
-      if (mounted) setState(() => _playing = v);
+      if (mounted) {
+        setState(() => _playing = v);
+        _reportProgressToEmby(isPaused: !v);
+      }
     });
     _player.stream.buffering.listen((v) {
       if (!mounted) return;
@@ -324,6 +359,9 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     });
     _player.stream.duration.listen((d) {
       if (mounted) setState(() => _duration = d);
+    });
+    _bufSub = _player.stream.buffer.listen((b) {
+      if (mounted) setState(() => _buffered = b);
     });
     _player.stream.volume.listen((v) {
       if (mounted && _gestureMode != _GestureMode.volume) _volume = v.clamp(0, 100);
@@ -337,6 +375,11 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       if (!_hasFirstFrame && pos > Duration.zero) {
         _hasFirstFrame = true;
         _finishInitialLoading();
+      }
+      _maybePreloadNext();
+      if (pos.inSeconds >= 5 && (pos.inSeconds - _lastReportedSec).abs() >= 15) {
+        _lastReportedSec = pos.inSeconds;
+        _reportProgressToEmby(isPaused: !_playing);
       }
     });
     _tracksSub = _player.stream.tracks.listen((tracks) {
@@ -372,6 +415,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
         _initialLoading = true;
         _hasFirstFrame = false;
         _autoPickedSub = false;
+        _buffered = Duration.zero;
         _loadStartedAt = DateTime.now();
       });
       await _player.open(Media(_curStreamUrl), play: true);
@@ -388,7 +432,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   }
 
   Future<void> _switchEpisode(EmbyMediaItem ep) async {
-    await _saveProgress();
+    await _saveProgress(stopped: true);
     final url = EmbyService.streamUrl(
       serverUrl: widget.settings.embyServerUrl,
       apiKey: widget.settings.embyApiKey,
@@ -404,6 +448,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       _curEmbySubStreams = (src?.streams ?? const []).where((st) => st.type == 'Subtitle').toList();
       _comments = const [];
       _autoPickedSub = false;
+      _preloadedNextId = null;
+      _lastReportedSec = -1;
     });
     await _openCurrentMedia();
     _loadDanmakuAuto();
@@ -457,7 +503,21 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     }
   }
 
-  Future<void> _saveProgress() async {
+  void _reportProgressToEmby({required bool isPaused, bool stopped = false}) {
+    final s = widget.settings;
+    if (!s.hasEmbyConfig || _curItemId.startsWith('direct_')) return;
+    final ticks = _position.inMicroseconds * 10;
+    EmbyService.reportPlaybackProgress(
+      serverUrl: s.embyServerUrl,
+      apiKey: s.embyApiKey,
+      itemId: _curItemId,
+      positionTicks: ticks,
+      isPaused: isPaused,
+      stopped: stopped,
+    );
+  }
+
+  Future<void> _saveProgress({bool stopped = false}) async {
     if (_position.inSeconds < 5) return;
     final prefs = await SharedPreferences.getInstance();
     if (_duration.inSeconds > 0 && _position.inSeconds >= _duration.inSeconds - 15) {
@@ -465,6 +525,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     } else {
       await prefs.setInt(_resumeKey, _position.inSeconds);
     }
+    _reportProgressToEmby(isPaused: true, stopped: stopped);
   }
 
   void _flashHud(IconData icon, String text, {Duration duration = const Duration(milliseconds: 850)}) {
@@ -1004,10 +1065,11 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
 
   @override
   void dispose() {
-    _saveProgress();
+    _saveProgress(stopped: true);
     _hudHideTimer?.cancel();
     _loadAnim.dispose();
     _posSub?.cancel();
+    _bufSub?.cancel();
     _tracksSub?.cancel();
     _trackSub?.cancel();
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
@@ -1140,6 +1202,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                 controller: _controller,
                 fit: _fillScreen ? BoxFit.cover : BoxFit.contain,
                 controls: NoVideoControls,
+                // 关键修复：关闭 media_kit_video 自带的 Flutter 黑底字幕层，彻底消除与 libmpv 原生 ASS 字幕的双层重叠！
+                subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false),
               ),
             ),
             // 亮度调节遮罩层
@@ -1440,20 +1504,40 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                                 children: [
                                   Text(_fmt(_position), style: const TextStyle(color: Colors.white, fontSize: 11.5)),
                                   Expanded(
-                                    child: SliderTheme(
-                                      data: SliderTheme.of(context).copyWith(
-                                        trackHeight: 3,
-                                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                                        activeTrackColor: Colors.white,
-                                        inactiveTrackColor: Colors.white24,
-                                        thumbColor: Colors.white,
-                                      ),
-                                      child: Slider(
-                                        value: curMs,
-                                        min: 0,
-                                        max: maxMs,
-                                        onChanged: (v) => _player.seek(Duration(milliseconds: v.toInt())),
-                                      ),
+                                    child: Stack(
+                                      alignment: Alignment.center,
+                                      children: [
+                                        // 缓冲加载进度层（未缓冲 / 已缓冲）
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 22),
+                                          child: ClipRRect(
+                                            borderRadius: BorderRadius.circular(999),
+                                            child: LinearProgressIndicator(
+                                              value: maxMs > 0
+                                                  ? (_buffered.inMilliseconds / maxMs).clamp(0.0, 1.0)
+                                                  : 0.0,
+                                              minHeight: 3,
+                                              backgroundColor: Colors.white12,
+                                              valueColor: const AlwaysStoppedAnimation(Colors.white38),
+                                            ),
+                                          ),
+                                        ),
+                                        SliderTheme(
+                                          data: SliderTheme.of(context).copyWith(
+                                            trackHeight: 3,
+                                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                                            activeTrackColor: Colors.white,
+                                            inactiveTrackColor: Colors.transparent,
+                                            thumbColor: Colors.white,
+                                          ),
+                                          child: Slider(
+                                            value: curMs,
+                                            min: 0,
+                                            max: maxMs,
+                                            onChanged: (v) => _player.seek(Duration(milliseconds: v.toInt())),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                   Text(_fmt(_duration), style: const TextStyle(color: Colors.white, fontSize: 11.5)),

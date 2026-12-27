@@ -1,11 +1,11 @@
-// Anime4K HQ Pass 2: Line Reconstruction, Thinning & Adaptive Sharpening
+// Anime4K HQ Pass 2: Aggressive Line Repair, Thinning & Crisp Sharpening
 //!HOOK MAIN
 //!BIND HOOKED
-//!DESC Anime4K-HQ Pass 2 (Restore + Line Thin + Crisp Sharpen)
+//!DESC Anime4K-HQ Pass 2 (Line Repair + Thin + High Sharpen)
 
-#define SHARPEN_STRENGTH 1.15
-#define LINE_PUSH_STRENGTH 0.42
-#define LINE_DARKEN 0.22
+#define SHARPEN_STRENGTH 1.55
+#define LINE_PUSH_STRENGTH 0.58
+#define LINE_DARKEN 0.34
 
 float luma(vec3 c) {
     return dot(c, vec3(0.299, 0.587, 0.114));
@@ -29,34 +29,32 @@ vec4 hook() {
     float lN = luma(n), lS = luma(s), lW = luma(w), lE = luma(e);
     float lNW = luma(nw), lNE = luma(ne), lSW = luma(sw), lSE = luma(se);
 
-    // Compute gradient magnitude & direction
     float gx = (lNE + 2.0 * lE + lSE) - (lNW + 2.0 * lW + lSW);
     float gy = (lSW + 2.0 * lS + lSE) - (lNW + 2.0 * lN + lNE);
     float grad = clamp(sqrt(gx * gx + gy * gy), 0.0, 1.0);
 
-    // Push-grad line thinning toward darkest neighbor along the strongest edge
     vec3 minNeighbor = min(min(min(n, s), min(w, e)), min(min(nw, ne), min(sw, se)));
     vec3 maxNeighbor = max(max(max(n, s), max(w, e)), max(max(nw, ne), max(sw, se)));
     vec3 avg8 = (n + s + w + e) * 0.15 + (nw + ne + sw + se) * 0.10;
 
-    // Anime4K-style gradient push: pull blurry edge pixels slightly toward darker contour
-    float isLine = smoothstep(0.08, 0.45, grad);
-    vec3 pushed = mix(c, minNeighbor, isLine * LINE_PUSH_STRENGTH * smoothstep(0.85, 0.18, lc));
+    // 强力线条重建与收窄，修复模糊发虚的动漫黑线
+    float isLine = smoothstep(0.06, 0.38, grad);
+    vec3 pushed = mix(c, minNeighbor, isLine * LINE_PUSH_STRENGTH * smoothstep(0.88, 0.16, lc));
 
-    // Contrast-adaptive unsharp mask on reconstructed edges
-    vec3 detail = (pushed - avg8) * (0.55 + isLine * 1.35) * SHARPEN_STRENGTH;
+    // 高对比自适应锐化
+    vec3 detail = (pushed - avg8) * (0.72 + isLine * 1.65) * SHARPEN_STRENGTH;
     vec3 enhanced = pushed + detail;
 
-    // Anti-ringing clamp
-    enhanced = clamp(enhanced, minNeighbor * 0.96, maxNeighbor * 1.02 + 0.01);
+    // 防过冲白边
+    enhanced = clamp(enhanced, minNeighbor * 0.94, maxNeighbor * 1.02 + 0.008);
 
-    // Darken crisp ink lines without crushing shadow detail
-    float inkMask = smoothstep(0.14, 0.52, grad) * smoothstep(0.72, 0.12, lc);
+    // 墨线加深修复
+    float inkMask = smoothstep(0.10, 0.44, grad) * smoothstep(0.76, 0.10, lc);
     enhanced *= (1.0 - inkMask * LINE_DARKEN);
 
-    // Subtle saturation boost for vivid anime colors
+    // 轻度提升色度保持画面通透
     float lOut = luma(enhanced);
-    enhanced = mix(vec3(lOut), enhanced, 1.06);
+    enhanced = mix(vec3(lOut), enhanced, 1.07);
 
     return vec4(clamp(enhanced, 0.0, 1.0), center.a);
 }
