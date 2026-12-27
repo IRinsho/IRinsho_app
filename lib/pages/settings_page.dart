@@ -6,6 +6,7 @@ import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import '../widgets/bounce_tap.dart';
 import '../widgets/glass_update_dialog.dart';
+import '../widgets/liquid_glass.dart';
 
 class SettingsPage extends StatefulWidget {
   final AppSettings settings;
@@ -264,8 +265,9 @@ class _SettingsPageState extends State<SettingsPage> {
                           style: TextStyle(color: p.ink3, fontSize: 12),
                         ),
                         const SizedBox(height: 10),
-                        TextField(
+                        SecretTextField(
                           controller: _tmdbCtrl,
+                          hasSavedValue: s.hasTmdbKey,
                           style: TextStyle(color: p.ink, fontSize: 13.5),
                           decoration: const InputDecoration(
                             hintText: '填入 TMDB API Key 或 Access Token',
@@ -386,15 +388,16 @@ class _SettingsPageState extends State<SettingsPage> {
                           style: TextStyle(color: p.ink3, fontSize: 12),
                         ),
                         const SizedBox(height: 10),
-                        TextField(
+                        SecretTextField(
                           controller: _dandanIdCtrl,
+                          hasSavedValue: s.dandanAppId.isNotEmpty,
                           style: TextStyle(color: p.ink, fontSize: 13.5),
                           decoration: const InputDecoration(hintText: 'AppId'),
                         ),
                         const SizedBox(height: 8),
-                        TextField(
+                        SecretTextField(
                           controller: _dandanSecretCtrl,
-                          obscureText: true,
+                          hasSavedValue: s.dandanAppSecret.isNotEmpty,
                           style: TextStyle(color: p.ink, fontSize: 13.5),
                           decoration: const InputDecoration(hintText: 'AppSecret'),
                         ),

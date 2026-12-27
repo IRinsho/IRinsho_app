@@ -129,17 +129,21 @@ class TmdbService {
           .toList();
       if (logos.isEmpty) return null;
 
-      int langRank(String? lang) {
-        if (lang == 'zh') return 0;
-        if (lang == 'ja') return 1;
-        if (lang == 'en') return 2;
-        if (lang == null || lang.isEmpty) return 3;
-        return 4;
+      int langRank(Map<String, dynamic> logo) {
+        final lang = (logo['iso_639_1'] as String?)?.toLowerCase() ?? '';
+        final country = (logo['iso_3166_1'] as String?)?.toUpperCase() ?? '';
+        // 严格优先级：简体中文 (zh-CN) > 其他中文 (zh) > 日语 (ja) > 英语 (en) > 无语言
+        if (lang == 'zh' && (country == 'CN' || country == 'SG' || country.isEmpty)) return 0;
+        if (lang == 'zh') return 1;
+        if (lang == 'ja') return 2;
+        if (lang == 'en') return 3;
+        if (lang.isEmpty) return 4;
+        return 5;
       }
 
       logos.sort((a, b) {
-        final la = langRank(a['iso_639_1'] as String?);
-        final lb = langRank(b['iso_639_1'] as String?);
+        final la = langRank(a);
+        final lb = langRank(b);
         if (la != lb) return la.compareTo(lb);
         final va = (a['vote_average'] as num?)?.toDouble() ?? 0;
         final vb = (b['vote_average'] as num?)?.toDouble() ?? 0;

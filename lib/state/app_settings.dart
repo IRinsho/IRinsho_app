@@ -21,6 +21,13 @@ class AppSettings extends ChangeNotifier {
   static const _kCustomSourceUrl = 'ir_custom_source_url';
   static const _kAnimeSrTier = 'ir_anime_sr_tier'; // 0=基础, 1=性能, 2=质量
 
+  // 字幕样式设置（默认无黑底，纯描边+微阴影）
+  static const _kSubFontSize = 'ir_sub_font_size';
+  static const _kSubBorderSize = 'ir_sub_border_size';
+  static const _kSubPos = 'ir_sub_pos';
+  static const _kSubShadowOffset = 'ir_sub_shadow_offset';
+  static const _kSubOverrideAss = 'ir_sub_override_ass';
+
   ThemeMode _themeMode = ThemeMode.dark;
   double _glassBlur = 20;
   bool _springMotion = true;
@@ -40,6 +47,12 @@ class AppSettings extends ChangeNotifier {
   String _customSourceUrl = '';
   int _animeSrTier = 1;
 
+  double _subFontSize = 44.0;
+  double _subBorderSize = 2.2;
+  double _subPos = 95.0;
+  double _subShadowOffset = 1.0;
+  bool _subOverrideAss = false;
+
   ThemeMode get themeMode => _themeMode;
   double get glassBlur => _glassBlur;
   bool get springMotion => _springMotion;
@@ -58,6 +71,12 @@ class AppSettings extends ChangeNotifier {
   String get dandanAppSecret => _dandanAppSecret;
   String get customSourceUrl => _customSourceUrl;
   int get animeSrTier => _animeSrTier;
+
+  double get subFontSize => _subFontSize;
+  double get subBorderSize => _subBorderSize;
+  double get subPos => _subPos;
+  double get subShadowOffset => _subShadowOffset;
+  bool get subOverrideAss => _subOverrideAss;
 
   bool get hasEmbyConfig => _embyServerUrl.isNotEmpty && _embyApiKey.isNotEmpty;
   bool get hasTmdbKey => _tmdbApiKey.isNotEmpty;
@@ -102,6 +121,12 @@ class AppSettings extends ChangeNotifier {
     _dandanAppSecret = prefs.getString(_kDandanAppSecret) ?? '';
     _customSourceUrl = prefs.getString(_kCustomSourceUrl) ?? '';
     _animeSrTier = (prefs.getInt(_kAnimeSrTier) ?? 1).clamp(0, 2);
+
+    _subFontSize = (prefs.getDouble(_kSubFontSize) ?? 44.0).clamp(24.0, 72.0);
+    _subBorderSize = (prefs.getDouble(_kSubBorderSize) ?? 2.2).clamp(0.0, 6.0);
+    _subPos = (prefs.getDouble(_kSubPos) ?? 95.0).clamp(60.0, 100.0);
+    _subShadowOffset = (prefs.getDouble(_kSubShadowOffset) ?? 1.0).clamp(0.0, 4.0);
+    _subOverrideAss = prefs.getBool(_kSubOverrideAss) ?? false;
     notifyListeners();
   }
 
@@ -232,5 +257,55 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kAnimeSrTier, _animeSrTier);
+  }
+
+  Future<void> setSubFontSize(double value) async {
+    _subFontSize = value.clamp(24.0, 72.0);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_kSubFontSize, _subFontSize);
+  }
+
+  Future<void> setSubBorderSize(double value) async {
+    _subBorderSize = value.clamp(0.0, 6.0);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_kSubBorderSize, _subBorderSize);
+  }
+
+  Future<void> setSubPos(double value) async {
+    _subPos = value.clamp(60.0, 100.0);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_kSubPos, _subPos);
+  }
+
+  Future<void> setSubShadowOffset(double value) async {
+    _subShadowOffset = value.clamp(0.0, 4.0);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_kSubShadowOffset, _subShadowOffset);
+  }
+
+  Future<void> setSubOverrideAss(bool value) async {
+    _subOverrideAss = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kSubOverrideAss, value);
+  }
+
+  Future<void> resetSubtitleStyle() async {
+    _subFontSize = 44.0;
+    _subBorderSize = 2.2;
+    _subPos = 95.0;
+    _subShadowOffset = 1.0;
+    _subOverrideAss = false;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_kSubFontSize, _subFontSize);
+    await prefs.setDouble(_kSubBorderSize, _subBorderSize);
+    await prefs.setDouble(_kSubPos, _subPos);
+    await prefs.setDouble(_kSubShadowOffset, _subShadowOffset);
+    await prefs.setBool(_kSubOverrideAss, _subOverrideAss);
   }
 }
