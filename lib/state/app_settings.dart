@@ -28,6 +28,10 @@ class AppSettings extends ChangeNotifier {
   static const _kSubShadowOffset = 'ir_sub_shadow_offset';
   static const _kSubOverrideAss = 'ir_sub_override_ass';
 
+  // 首页海报轮播设置
+  static const _kCarouselSource = 'ir_carousel_source'; // 0=混合, 1=Emby片库, 2=Bangumi新番, 3=Emby收藏
+  static const _kCarouselCount = 'ir_carousel_count';
+
   ThemeMode _themeMode = ThemeMode.dark;
   double _glassBlur = 20;
   bool _springMotion = true;
@@ -53,6 +57,9 @@ class AppSettings extends ChangeNotifier {
   double _subShadowOffset = 1.0;
   bool _subOverrideAss = false;
 
+  int _carouselSource = 0;
+  int _carouselCount = 5;
+
   ThemeMode get themeMode => _themeMode;
   double get glassBlur => _glassBlur;
   bool get springMotion => _springMotion;
@@ -77,6 +84,22 @@ class AppSettings extends ChangeNotifier {
   double get subPos => _subPos;
   double get subShadowOffset => _subShadowOffset;
   bool get subOverrideAss => _subOverrideAss;
+
+  int get carouselSource => _carouselSource;
+  int get carouselCount => _carouselCount;
+
+  String get carouselSourceLabel {
+    switch (_carouselSource) {
+      case 1:
+        return '仅 Emby 片库';
+      case 2:
+        return '仅 Bangumi 新番';
+      case 3:
+        return '仅 Emby 收藏';
+      default:
+        return '混合（Emby 优先）';
+    }
+  }
 
   bool get hasEmbyConfig => _embyServerUrl.isNotEmpty && _embyApiKey.isNotEmpty;
   bool get hasTmdbKey => _tmdbApiKey.isNotEmpty;
@@ -127,6 +150,8 @@ class AppSettings extends ChangeNotifier {
     _subPos = (prefs.getDouble(_kSubPos) ?? 95.0).clamp(60.0, 100.0);
     _subShadowOffset = (prefs.getDouble(_kSubShadowOffset) ?? 1.0).clamp(0.0, 4.0);
     _subOverrideAss = prefs.getBool(_kSubOverrideAss) ?? false;
+    _carouselSource = (prefs.getInt(_kCarouselSource) ?? 0).clamp(0, 3);
+    _carouselCount = (prefs.getInt(_kCarouselCount) ?? 5).clamp(3, 10);
     notifyListeners();
   }
 
@@ -307,5 +332,19 @@ class AppSettings extends ChangeNotifier {
     await prefs.setDouble(_kSubPos, _subPos);
     await prefs.setDouble(_kSubShadowOffset, _subShadowOffset);
     await prefs.setBool(_kSubOverrideAss, _subOverrideAss);
+  }
+
+  Future<void> setCarouselSource(int source) async {
+    _carouselSource = source.clamp(0, 3);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_kCarouselSource, _carouselSource);
+  }
+
+  Future<void> setCarouselCount(int count) async {
+    _carouselCount = count.clamp(3, 10);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_kCarouselCount, _carouselCount);
   }
 }

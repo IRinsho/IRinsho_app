@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui';
 
@@ -7,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../data/bangumi_service.dart';
 import '../data/custom_source_service.dart';
 import '../data/emby_service.dart';
+import '../data/kazumi_rule_service.dart';
 import '../data/tmdb_service.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
@@ -28,6 +30,14 @@ class AnimePage extends StatefulWidget {
 class _AnimePageState extends State<AnimePage> {
   int _tab = 0; // 0=首页, 1=收藏, 2=服务器, 3=我的
 
+  // Hero carousel state
+  final PageController _heroController = PageController();
+  int _heroIndex = 0;
+  Timer? _heroTimer;
+
+  // User-imported Kazumi rules
+  List<KazumiRule> _kazumiRules = const [];
+
   // Bangumi state
   List<BangumiDay> _days = const [];
   Map<int, int> _watched = {};
@@ -47,9 +57,99 @@ class _AnimePageState extends State<AnimePage> {
   void initState() {
     super.initState();
     _loadBangumi();
+    _loadKazumiRules();
     if (widget.settings.hasEmbyConfig) {
       _loadEmbyAll();
     }
+    _startHeroTimer();
+  }
+
+  @override
+  void dispose() {
+    _heroTimer?.cancel();
+    _heroController.dispose();
+    super.dispose();
+  }
+
+  void _startHeroTimer() {
+    _heroTimer?.cancel();
+    _heroTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!mounted || _tab != 0 || !_heroController.hasClients) return;
+      final slides = _buildHeroSlides();
+      if (slides.length <= 1) return;
+      final next = (_heroIndex + 1) % slides.length;
+      _heroController.animateToPage(
+        next,
+        duration: const Duration(milliseconds: 520),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
+  Future<void> _loadKazumiRules() async {
+    final rules = await KazumiRuleService.loadRules();
+    if (!mounted) return;
+    setState(() => _kazumiRules = rules);
+  }
+
+  List<_HeroSlide> _buildHeroSlides() {
+    final s = widget.settings;
+    final limit = s.carouselCount.clamp(3, 10);
+    final slides = <_HeroSlide>[];
+
+    void addEmbyList(List<EmbyMediaItem> list) {
+      for (final item in list) {
+        if (slides.length >= limit) break;
+        final img = item.hasBackdrop
+            ? EmbyService.backdropImageUrl(s.embyServerUrl, item.id)
+            : EmbyService.imageUrl(s.embyServerUrl, item.id);
+        slides.add(_HeroSlide(
+          title: item.displayTitle,
+          overview: item.overview,
+          imageUrl: img,
+          fallbackLogoUrl: EmbyService.resolveLogoUrl(s.embyServerUrl, item),
+          genres: item.genres.take(3).toList(),
+          preferMovie: !item.isSeries,
+          embyItem: item,
+        ));
+      }
+    }
+
+    void addBangumiList() {
+      for (final day in _days) {
+        for (final a in day.items) {
+          if (slides.length >= limit) break;
+          if (a.imageUrl.isEmpty) continue;
+          slides.add(_HeroSlide(
+            title: a.displayName,
+            altTitle: a.name,
+            overview: a.summary,
+            imageUrl: a.imageUrl,
+            genres: [day.label, if (a.score > 0) '${a.score.toStringAsFixed(1)}分'],
+            bangumiItem: a,
+          ));
+        }
+        if (slides.length >= limit) break;
+      }
+    }
+
+    switch (s.carouselSource) {
+      case 1: // 仅 Emby 片库
+        addEmbyList(_embyItems);
+        break;
+      case 2: // 仅 Bangumi 新番
+        addBangumiList();
+        break;
+      case 3: // 仅 Emby 收藏
+        addEmbyList(_favorites);
+        break;
+      default: // 0=混合（Emby 优先，不足用 Bangumi 补齐）
+        addEmbyList(_embyItems);
+        if (slides.length < limit) addBangumiList();
+        break;
+    }
+
+    return slides;
   }
 
   Future<void> _loadBangumi() async {
@@ -354,175 +454,231 @@ class _AnimePageState extends State<AnimePage> {
   /* ================= 图 1：番剧独立首页 ================= */
   Widget _buildHomeTab() {
     final s = widget.settings;
-    final heroEmby = _embyItems.isNotEmpty ? _embyItems.first : null;
-    final heroBgm = (_days.isNotEmpty && _days.first.items.isNotEmpty) ? _days.first.items.first : null;
-    final heroTitle = heroEmby?.displayTitle ?? heroBgm?.displayName ?? 'IRinsho 番剧';
-    final heroOverview = heroEmby?.overview ?? heroBgm?.summary ?? '连接 Emby 服务器后即可同步继续播放与合集分类。';
-    final heroImage = heroEmby != null
-        ? (heroEmby.hasBackdrop
-            ? EmbyService.backdropImageUrl(s.embyServerUrl, heroEmby.id)
-            : EmbyService.imageUrl(s.embyServerUrl, heroEmby.id))
-        : (heroBgm?.imageUrl ?? '');
+    final slides = _buildHeroSlides();
+    final safeIndex = slides.isEmpty ? 0 : _heroIndex.clamp(0, slides.length - 1);
 
     return CustomScrollView(
       slivers: [
-        // 顶部全屏动漫海报 Hero（左上返回 + 服务器徽章，底部居中 TMDB Logo + 简介）
+        // 顶部全屏动漫海报轮播 Hero（支持来源与数量设置、自动轮播、指示器）
         SliverToBoxAdapter(
           child: SizedBox(
-            height: 455,
-            child: GestureDetector(
-              onTap: heroEmby != null ? () => _openDetail(heroEmby) : null,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (heroImage.isNotEmpty)
-                    Image.network(
-                      heroImage,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(color: const Color(0xFF141826)),
-                    )
-                  else
-                    Container(color: const Color(0xFF141826)),
-                  const DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        stops: [0.0, 0.45, 0.85, 1.0],
-                        colors: [
-                          Color(0x66000000),
-                          Colors.transparent,
-                          Color(0xD90A0C14),
-                          Color(0xFF0A0C14),
-                        ],
-                      ),
+            height: 465,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (slides.isEmpty)
+                  Container(
+                    color: const Color(0xFF141826),
+                    alignment: Alignment.center,
+                    child: const Text(
+                      '暂无可轮播海报\n请在「我的 → 首页轮播设置」调整来源或连接 Emby',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white54, fontSize: 13.5, height: 1.5),
                     ),
-                  ),
-                  SafeArea(
-                    child: Align(
-                      alignment: Alignment.topCenter,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                        child: Row(
+                  )
+                else
+                  PageView.builder(
+                    controller: _heroController,
+                    itemCount: slides.length,
+                    onPageChanged: (idx) => setState(() => _heroIndex = idx),
+                    itemBuilder: (_, i) {
+                      final slide = slides[i];
+                      return GestureDetector(
+                        onTap: () {
+                          if (slide.embyItem != null) {
+                            _openDetail(slide.embyItem!);
+                          } else if (slide.bangumiItem != null) {
+                            _showHeroBangumiSheet(slide.bangumiItem!);
+                          }
+                        },
+                        child: Stack(
+                          fit: StackFit.expand,
                           children: [
-                            // 返回档案主 App
-                            _CircleBlurBtn(
-                              icon: Icons.arrow_back_ios_new_rounded,
-                              onTap: () => Navigator.of(context).pop(),
+                            if (slide.imageUrl.isNotEmpty)
+                              Image.network(
+                                slide.imageUrl,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => Container(color: const Color(0xFF141826)),
+                              )
+                            else
+                              Container(color: const Color(0xFF141826)),
+                            const DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  stops: [0.0, 0.42, 0.82, 1.0],
+                                  colors: [
+                                    Color(0x66000000),
+                                    Colors.transparent,
+                                    Color(0xD90A0C14),
+                                    Color(0xFF0A0C14),
+                                  ],
+                                ),
+                              ),
                             ),
-                            const SizedBox(width: 10),
-                            GestureDetector(
-                              onTap: () => setState(() => _tab = 2),
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(999),
-                                child: BackdropFilter(
-                                  filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                                    decoration: BoxDecoration(
-                                      color: Colors.black.withValues(alpha: 0.36),
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+                            Positioned(
+                              left: 20,
+                              right: 20,
+                              bottom: 26,
+                              child: Column(
+                                children: [
+                                  MediaLogoTitle(
+                                    tmdbApiKey: s.tmdbApiKey,
+                                    title: slide.title,
+                                    altTitle: slide.altTitle,
+                                    fallbackLogoUrl: slide.fallbackLogoUrl,
+                                    preferMovie: slide.preferMovie,
+                                    maxHeight: 82,
+                                    maxWidth: 270,
+                                    alignment: Alignment.center,
+                                    fallbackStyle: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 27,
+                                      fontWeight: FontWeight.w800,
+                                      shadows: [Shadow(color: Colors.black87, blurRadius: 12)],
                                     ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          Icons.dns_rounded,
-                                          size: 14,
-                                          color: s.hasEmbyConfig ? const Color(0xFF4ADE80) : Colors.white54,
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    alignment: WrapAlignment.center,
+                                    children: [
+                                      for (final g in slide.genres)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: Colors.white.withValues(alpha: 0.16),
+                                            borderRadius: BorderRadius.circular(999),
+                                          ),
+                                          child: Text(g, style: const TextStyle(color: Colors.white, fontSize: 10.5)),
                                         ),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          s.hasEmbyConfig ? 'Emby' : '未连接',
-                                          style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF3B82F6).withValues(alpha: 0.34),
+                                          borderRadius: BorderRadius.circular(999),
+                                          border: Border.all(color: const Color(0xFF60A5FA).withValues(alpha: 0.5)),
                                         ),
-                                      ],
-                                    ),
+                                        child: Text(
+                                          slide.embyItem != null ? '简介 / 详情 ›' : 'Bangumi 简介 ›',
+                                          style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    slide.overview.trim().isNotEmpty
+                                        ? slide.overview.trim()
+                                        : '点击查看详情与简介',
+                                    maxLines: 2,
+                                    textAlign: TextAlign.center,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.45),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                // 顶部悬浮控制栏
+                SafeArea(
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      child: Row(
+                        children: [
+                          _CircleBlurBtn(
+                            icon: Icons.arrow_back_ios_new_rounded,
+                            onTap: () => Navigator.of(context).pop(),
+                          ),
+                          const SizedBox(width: 10),
+                          GestureDetector(
+                            onTap: () => setState(() => _tab = 2),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(999),
+                              child: BackdropFilter(
+                                filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.36),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.dns_rounded,
+                                        size: 14,
+                                        color: s.hasEmbyConfig ? const Color(0xFF4ADE80) : Colors.white54,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        s.hasEmbyConfig ? 'Emby' : '未连接',
+                                        style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
                             ),
-                            const Spacer(),
-                            _CircleBlurBtn(
-                              icon: Icons.refresh_rounded,
-                              onTap: () {
-                                _loadBangumi();
-                                _loadEmbyAll();
-                              },
-                            ),
-                          ],
-                        ),
+                          ),
+                          const Spacer(),
+                          _CircleBlurBtn(
+                            icon: Icons.tune_rounded,
+                            onTap: _openCarouselSettingsSheet,
+                          ),
+                          const SizedBox(width: 8),
+                          _CircleBlurBtn(
+                            icon: Icons.refresh_rounded,
+                            onTap: () {
+                              _loadBangumi();
+                              _loadEmbyAll();
+                            },
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                      Positioned(
-                        left: 20,
-                        right: 20,
-                        bottom: 14,
-                        child: Column(
-                          children: [
-                            MediaLogoTitle(
-                              tmdbApiKey: s.tmdbApiKey,
-                              title: heroTitle,
-                              fallbackLogoUrl: heroEmby != null
-                                  ? EmbyService.resolveLogoUrl(s.embyServerUrl, heroEmby)
-                                  : null,
-                              preferMovie: heroEmby != null && !heroEmby.isSeries,
-                              maxHeight: 82,
-                              maxWidth: 270,
-                              alignment: Alignment.center,
-                              fallbackStyle: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 28,
-                                fontWeight: FontWeight.w800,
-                                shadows: [Shadow(color: Colors.black87, blurRadius: 12)],
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
-                              alignment: WrapAlignment.center,
-                              children: [
-                                if (heroEmby != null)
-                                  for (final g in heroEmby.genres.take(3))
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: Colors.white.withValues(alpha: 0.16),
-                                        borderRadius: BorderRadius.circular(999),
-                                      ),
-                                      child: Text(g, style: const TextStyle(color: Colors.white, fontSize: 10.5)),
-                                    ),
-                                if (heroEmby != null)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFF3B82F6).withValues(alpha: 0.34),
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: Border.all(color: const Color(0xFF60A5FA).withValues(alpha: 0.5)),
-                                    ),
-                                    child: const Text('简介 / 详情 ›', style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700)),
-                                  ),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              heroOverview.isNotEmpty ? heroOverview : '点击查看详情与分集列表',
-                              maxLines: 2,
-                              textAlign: TextAlign.center,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.45),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
                 ),
-              ),
+                // 底部胶囊圆点指示器
+                if (slides.length > 1)
+                  Positioned(
+                    bottom: 6,
+                    left: 0,
+                    right: 0,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: List.generate(slides.length, (i) {
+                        final active = i == safeIndex;
+                        return AnimatedContainer(
+                          duration: const Duration(milliseconds: 240),
+                          curve: Curves.easeOutCubic,
+                          margin: const EdgeInsets.symmetric(horizontal: 3),
+                          width: active ? 18 : 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: active
+                                ? const Color(0xFF60A5FA)
+                                : Colors.white.withValues(alpha: 0.34),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                        );
+                      }),
+                    ),
+                  ),
+              ],
             ),
+          ),
+        ),
         // 1. Bangumi 周历（每周单独一个集合，封面随机抽取当日新番）
         SliverToBoxAdapter(
           child: Padding(
@@ -1042,6 +1198,17 @@ class _AnimePageState extends State<AnimePage> {
                   onTap: _openSubtitleSettingsSheet,
                 ),
                 const Divider(height: 1, color: Colors.white12),
+                ListTile(
+                  leading: const _BlueIconBadge(icon: Icons.view_carousel_rounded),
+                  title: const Text('首页轮播设置', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                  subtitle: Text(
+                    '来源：${s.carouselSourceLabel} · 数量 ${s.carouselCount} 张',
+                    style: const TextStyle(color: Colors.white54, fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white38),
+                  onTap: _openCarouselSettingsSheet,
+                ),
+                const Divider(height: 1, color: Colors.white12),
                 SwitchListTile(
                   secondary: const _BlueIconBadge(icon: Icons.comment_rounded),
                   title: const Text('默认开启弹幕', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
@@ -1087,6 +1254,19 @@ class _AnimePageState extends State<AnimePage> {
                 ),
                 const Divider(height: 1, color: Colors.white12),
                 ListTile(
+                  leading: const _BlueIconBadge(icon: Icons.extension_rounded),
+                  title: const Text('Kazumi JSON 规则导入', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                  subtitle: Text(
+                    _kazumiRules.isEmpty
+                        ? '未导入（支持自定义链接或粘贴 JSON）'
+                        : '已导入 ${_kazumiRules.length} 条自定义规则',
+                    style: const TextStyle(color: Colors.white54, fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white38),
+                  onTap: _openKazumiRulesSheet,
+                ),
+                const Divider(height: 1, color: Colors.white12),
+                ListTile(
                   leading: const _BlueIconBadge(icon: Icons.cloud_queue_rounded),
                   title: const Text('自定义在线源 API', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
                   subtitle: Text(
@@ -1106,6 +1286,346 @@ class _AnimePageState extends State<AnimePage> {
               ],
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  void _showHeroBangumiSheet(BangumiAnime a) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: LiquidGlassBox(
+            borderRadius: BorderRadius.circular(24),
+            blur: 28,
+            tint: const Color(0xC8121626),
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(a.displayName, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800)),
+                if (a.name.isNotEmpty && a.name != a.displayName) ...[
+                  const SizedBox(height: 4),
+                  Text(a.name, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                ],
+                const SizedBox(height: 12),
+                Text(
+                  a.summary.trim().isNotEmpty ? a.summary.trim() : 'Bangumi 暂未收录该条目文字简介。',
+                  style: const TextStyle(color: Colors.white70, fontSize: 13.5, height: 1.58),
+                ),
+                const SizedBox(height: 14),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('关闭')),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openCarouselSettingsSheet() {
+    final s = widget.settings;
+    const sources = [
+      (0, '混合（Emby 优先）'),
+      (1, '仅 Emby 片库'),
+      (2, '仅 Bangumi 新番'),
+      (3, '仅 Emby 收藏'),
+    ];
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) => ListenableBuilder(
+        listenable: s,
+        builder: (_, __) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: LiquidGlassBox(
+              borderRadius: BorderRadius.circular(24),
+              blur: 28,
+              tint: const Color(0xC8121626),
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('首页海报轮播设置', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 12),
+                  const Text('轮播来源', style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final (code, label) in sources)
+                        ChoiceChip(
+                          label: Text(label),
+                          selected: s.carouselSource == code,
+                          showCheckmark: false,
+                          selectedColor: const Color(0xFF3B82F6),
+                          backgroundColor: Colors.white.withValues(alpha: 0.08),
+                          labelStyle: TextStyle(
+                            color: s.carouselSource == code ? Colors.white : Colors.white70,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          side: BorderSide.none,
+                          onSelected: (_) async {
+                            await s.setCarouselSource(code);
+                            if (mounted) {
+                              setState(() => _heroIndex = 0);
+                              if (_heroController.hasClients) _heroController.jumpToPage(0);
+                            }
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      const Text('轮播数量', style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w600)),
+                      const Spacer(),
+                      Text('${s.carouselCount} 张', style: const TextStyle(color: Color(0xFF60A5FA), fontSize: 13, fontWeight: FontWeight.w700)),
+                    ],
+                  ),
+                  Slider(
+                    value: s.carouselCount.toDouble(),
+                    min: 3,
+                    max: 10,
+                    divisions: 7,
+                    label: '${s.carouselCount}',
+                    onChanged: (v) async {
+                      await s.setCarouselCount(v.round());
+                      if (mounted) setState(() => _heroIndex = 0);
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openKazumiRulesSheet() {
+    final urlCtrl = TextEditingController();
+    final jsonCtrl = TextEditingController();
+    bool busy = false;
+    String? msg;
+    bool isError = false;
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(12, 0, 12, MediaQuery.of(ctx).viewInsets.bottom + 12),
+            child: LiquidGlassBox(
+              borderRadius: BorderRadius.circular(24),
+              blur: 28,
+              tint: const Color(0xCC121626),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 560),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Text('Kazumi JSON 规则导入器', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
+                        const Spacer(),
+                        if (_kazumiRules.isNotEmpty)
+                          TextButton(
+                            onPressed: busy
+                                ? null
+                                : () async {
+                                    await KazumiRuleService.clearAll();
+                                    if (!mounted) return;
+                                    setState(() => _kazumiRules = const []);
+                                    setSheet(() {
+                                      msg = '已清空全部规则';
+                                      isError = false;
+                                    });
+                                  },
+                            child: const Text('清空', style: TextStyle(color: Color(0xFFEF4444), fontSize: 12.5)),
+                          ),
+                      ],
+                    ),
+                    const Text(
+                      'App 不内置第三方站点地址；你可以自行输入规则 JSON 链接或粘贴规则内容导入。',
+                      style: TextStyle(color: Colors.white54, fontSize: 11.5),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: urlCtrl,
+                            style: const TextStyle(color: Colors.white, fontSize: 13),
+                            decoration: InputDecoration(
+                              hintText: '粘贴 rules.json 链接（http/https）',
+                              hintStyle: const TextStyle(color: Colors.white38, fontSize: 12.5),
+                              filled: true,
+                              fillColor: Colors.white.withValues(alpha: 0.08),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide.none,
+                              ),
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          style: FilledButton.styleFrom(backgroundColor: const Color(0xFF3B82F6), foregroundColor: Colors.white),
+                          onPressed: busy
+                              ? null
+                              : () async {
+                                  setSheet(() {
+                                    busy = true;
+                                    msg = null;
+                                  });
+                                  try {
+                                    final res = await KazumiRuleService.importFromUrl(urlCtrl.text);
+                                    if (!mounted) return;
+                                    setState(() => _kazumiRules = res.rules);
+                                    setSheet(() {
+                                      msg = '导入成功：新增 ${res.added} 条，更新 ${res.updated} 条'
+                                          '${res.skipped > 0 ? '，跳过 ${res.skipped} 条' : ''}';
+                                      isError = false;
+                                      urlCtrl.clear();
+                                    });
+                                  } catch (e) {
+                                    setSheet(() {
+                                      msg = e.toString().replaceFirst('Exception: ', '').replaceFirst('FormatException: ', '');
+                                      isError = true;
+                                    });
+                                  } finally {
+                                    setSheet(() => busy = false);
+                                  }
+                                },
+                          child: const Text('拉取', style: TextStyle(fontSize: 12.5)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: jsonCtrl,
+                      maxLines: 3,
+                      style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                      decoration: InputDecoration(
+                        hintText: '或直接粘贴单条 Kazumi 规则 {...} / 数组 [...]',
+                        hintStyle: const TextStyle(color: Colors.white38, fontSize: 12),
+                        filled: true,
+                        fillColor: Colors.white.withValues(alpha: 0.08),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide.none,
+                        ),
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: FilledButton.tonal(
+                        onPressed: busy
+                            ? null
+                            : () async {
+                                setSheet(() {
+                                  busy = true;
+                                  msg = null;
+                                });
+                                try {
+                                  final res = await KazumiRuleService.importFromJsonString(jsonCtrl.text);
+                                  if (!mounted) return;
+                                  setState(() => _kazumiRules = res.rules);
+                                  setSheet(() {
+                                    msg = '导入成功：新增 ${res.added} 条，更新 ${res.updated} 条';
+                                    isError = false;
+                                    jsonCtrl.clear();
+                                  });
+                                } catch (e) {
+                                  setSheet(() {
+                                    msg = e.toString().replaceFirst('FormatException: ', '');
+                                    isError = true;
+                                  });
+                                } finally {
+                                  setSheet(() => busy = false);
+                                }
+                              },
+                        child: Text(busy ? '处理中…' : '导入 JSON', style: const TextStyle(fontSize: 12.5)),
+                      ),
+                    ),
+                    if (msg != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        msg!,
+                        style: TextStyle(
+                          color: isError ? const Color(0xFFEF4444) : const Color(0xFF4ADE80),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    Text(
+                      '已导入规则（${_kazumiRules.length}）',
+                      style: const TextStyle(color: Colors.white70, fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 6),
+                    if (_kazumiRules.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: Text('暂无已导入规则', style: TextStyle(color: Colors.white38, fontSize: 12)),
+                      )
+                    else
+                      Flexible(
+                        child: ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: _kazumiRules.length,
+                          separatorBuilder: (_, __) => const Divider(height: 1, color: Colors.white12),
+                          itemBuilder: (_, i) {
+                            final r = _kazumiRules[i];
+                            return ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(r.name, style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600)),
+                              subtitle: Text(
+                                '${r.host}${r.useWebview ? ' · WebView' : ''}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Colors.white54, fontSize: 11),
+                              ),
+                              trailing: IconButton(
+                                icon: const Icon(Icons.delete_outline_rounded, color: Colors.white54, size: 18),
+                                onPressed: () async {
+                                  final updated = await KazumiRuleService.removeRule(r.name);
+                                  if (!mounted) return;
+                                  setState(() => _kazumiRules = updated);
+                                  setSheet(() {});
+                                },
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -2043,4 +2563,28 @@ class _UnifiedSearchSheetState extends State<_UnifiedSearchSheet> {
       ),
     );
   }
+}
+
+class _HeroSlide {
+  final String title;
+  final String? altTitle;
+  final String overview;
+  final String imageUrl;
+  final String? fallbackLogoUrl;
+  final List<String> genres;
+  final bool preferMovie;
+  final EmbyMediaItem? embyItem;
+  final BangumiAnime? bangumiItem;
+
+  const _HeroSlide({
+    required this.title,
+    this.altTitle,
+    required this.overview,
+    required this.imageUrl,
+    this.fallbackLogoUrl,
+    this.genres = const [],
+    this.preferMovie = false,
+    this.embyItem,
+    this.bangumiItem,
+  });
 }
