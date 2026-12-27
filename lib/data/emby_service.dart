@@ -16,46 +16,255 @@ class EmbyAuthResult {
   });
 }
 
+class EmbyView {
+  final String id;
+  final String name;
+  final String collectionType;
+  final bool hasPrimaryImage;
+
+  const EmbyView({
+    required this.id,
+    required this.name,
+    required this.collectionType,
+    required this.hasPrimaryImage,
+  });
+
+  factory EmbyView.fromJson(Map<String, dynamic> json) {
+    final tags = (json['ImageTags'] as Map?)?.cast<String, dynamic>() ?? const {};
+    return EmbyView(
+      id: json['Id'] as String? ?? '',
+      name: json['Name'] as String? ?? '分类',
+      collectionType: json['CollectionType'] as String? ?? '',
+      hasPrimaryImage: tags.containsKey('Primary'),
+    );
+  }
+}
+
+class EmbyPerson {
+  final String id;
+  final String name;
+  final String role;
+  final String primaryImageTag;
+
+  const EmbyPerson({
+    required this.id,
+    required this.name,
+    required this.role,
+    required this.primaryImageTag,
+  });
+
+  factory EmbyPerson.fromJson(Map<String, dynamic> json) {
+    return EmbyPerson(
+      id: json['Id'] as String? ?? '',
+      name: json['Name'] as String? ?? '',
+      role: (json['Role'] as String?) ?? (json['Type'] as String?) ?? '',
+      primaryImageTag: json['PrimaryImageTag'] as String? ?? '',
+    );
+  }
+}
+
+class EmbyStreamInfo {
+  final int index;
+  final String type; // Video, Audio, Subtitle
+  final String codec;
+  final String language;
+  final String displayTitle;
+  final int width;
+  final int height;
+  final String bitDepth;
+  final double frameRate;
+  final bool isDefault;
+  final bool isExternal;
+
+  const EmbyStreamInfo({
+    required this.index,
+    required this.type,
+    required this.codec,
+    required this.language,
+    required this.displayTitle,
+    this.width = 0,
+    this.height = 0,
+    this.bitDepth = '',
+    this.frameRate = 0,
+    this.isDefault = false,
+    this.isExternal = false,
+  });
+
+  factory EmbyStreamInfo.fromJson(Map<String, dynamic> json) {
+    final bd = json['BitDepth'];
+    return EmbyStreamInfo(
+      index: (json['Index'] as num?)?.toInt() ?? 0,
+      type: json['Type'] as String? ?? '',
+      codec: (json['Codec'] as String? ?? '').toUpperCase(),
+      language: (json['Language'] as String? ?? '').toUpperCase(),
+      displayTitle: json['DisplayTitle'] as String? ?? '',
+      width: (json['Width'] as num?)?.toInt() ?? 0,
+      height: (json['Height'] as num?)?.toInt() ?? 0,
+      bitDepth: bd != null ? '$bd bit' : '',
+      frameRate: ((json['RealFrameRate'] ?? json['AverageFrameRate']) as num?)?.toDouble() ?? 0,
+      isDefault: json['IsDefault'] == true,
+      isExternal: json['IsExternal'] == true,
+    );
+  }
+}
+
+class EmbyMediaSource {
+  final String id;
+  final String container;
+  final int bitrate;
+  final int sizeBytes;
+  final List<EmbyStreamInfo> streams;
+
+  const EmbyMediaSource({
+    required this.id,
+    required this.container,
+    required this.bitrate,
+    required this.sizeBytes,
+    required this.streams,
+  });
+
+  factory EmbyMediaSource.fromJson(Map<String, dynamic> json) {
+    final rawStreams = (json['MediaStreams'] as List? ?? const [])
+        .whereType<Map>()
+        .map((e) => EmbyStreamInfo.fromJson(e.cast<String, dynamic>()))
+        .toList();
+    return EmbyMediaSource(
+      id: json['Id'] as String? ?? '',
+      container: (json['Container'] as String? ?? '').toUpperCase(),
+      bitrate: (json['Bitrate'] as num?)?.toInt() ?? 0,
+      sizeBytes: (json['Size'] as num?)?.toInt() ?? 0,
+      streams: rawStreams,
+    );
+  }
+
+  List<String> get specBadges {
+    final badges = <String>[];
+    final video = streams.where((s) => s.type == 'Video').firstOrNull;
+    final audio = streams.where((s) => s.type == 'Audio').firstOrNull;
+    if (video != null) {
+      if (video.height >= 2000) {
+        badges.add('4K');
+      } else if (video.height > 0) {
+        badges.add('${video.height}p');
+      }
+      if (video.codec.isNotEmpty) badges.add(video.codec);
+    }
+    if (container.isNotEmpty) badges.add(container);
+    if (audio != null && audio.codec.isNotEmpty) badges.add(audio.codec);
+    if (video != null && video.bitDepth.isNotEmpty) badges.add(video.bitDepth);
+    if (bitrate > 0) {
+      badges.add('${(bitrate / 1000000).toStringAsFixed(1)} Mbps');
+    }
+    if (video != null && video.frameRate > 0) {
+      badges.add('${video.frameRate.toStringAsFixed(2)} fps');
+    }
+    if (sizeBytes > 0) {
+      final gb = sizeBytes / (1024 * 1024 * 1024);
+      if (gb >= 1.0) {
+        badges.add('${gb.toStringAsFixed(1)} GB');
+      } else {
+        badges.add('${(sizeBytes / (1024 * 1024)).round()} MB');
+      }
+    }
+    return badges;
+  }
+}
+
 class EmbyMediaItem {
   final String id;
   final String name;
+  final String seriesName;
+  final String seriesId;
   final String type; // Series, Movie, Episode
   final String overview;
   final int indexNumber;
   final int parentIndexNumber;
+  final int productionYear;
+  final String status;
   final double communityRating;
   final bool hasPrimaryImage;
+  final bool hasBackdrop;
+  final bool isFavorite;
+  final int childCount;
+  final int playbackPositionTicks;
+  final int runTimeTicks;
   final List<String> genres;
+  final List<EmbyPerson> people;
+  final List<EmbyMediaSource> mediaSources;
 
   const EmbyMediaItem({
     required this.id,
     required this.name,
+    this.seriesName = '',
+    this.seriesId = '',
     required this.type,
     required this.overview,
     required this.indexNumber,
     required this.parentIndexNumber,
+    this.productionYear = 0,
+    this.status = '',
     required this.communityRating,
     required this.hasPrimaryImage,
+    this.hasBackdrop = false,
+    this.isFavorite = false,
+    this.childCount = 0,
+    this.playbackPositionTicks = 0,
+    this.runTimeTicks = 0,
     this.genres = const [],
+    this.people = const [],
+    this.mediaSources = const [],
   });
 
   bool get isSeries => type == 'Series';
+  bool get isEpisode => type == 'Episode';
+
+  String get displayTitle => isEpisode && seriesName.isNotEmpty ? seriesName : name;
+
+  String get episodeCode =>
+      indexNumber > 0 ? 'S${parentIndexNumber.toString().padLeft(2, '0')}E${indexNumber.toString().padLeft(2, '0')}' : '';
+
+  double get progressFraction {
+    if (runTimeTicks <= 0 || playbackPositionTicks <= 0) return 0;
+    return (playbackPositionTicks / runTimeTicks).clamp(0.0, 1.0);
+  }
+
+  EmbyMediaSource? get primarySource => mediaSources.isNotEmpty ? mediaSources.first : null;
 
   factory EmbyMediaItem.fromJson(Map<String, dynamic> json) {
     final tags = (json['ImageTags'] as Map?)?.cast<String, dynamic>() ?? const {};
-    final genres = (json['Genres'] as List? ?? const [])
-        .map((e) => e.toString())
+    final backdropTags = json['BackdropImageTags'] as List? ?? const [];
+    final userData = (json['UserData'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final genres = (json['Genres'] as List? ?? const []).map((e) => e.toString()).toList();
+    final people = (json['People'] as List? ?? const [])
+        .whereType<Map>()
+        .map((e) => EmbyPerson.fromJson(e.cast<String, dynamic>()))
         .toList();
+    final sources = (json['MediaSources'] as List? ?? const [])
+        .whereType<Map>()
+        .map((e) => EmbyMediaSource.fromJson(e.cast<String, dynamic>()))
+        .toList();
+
     return EmbyMediaItem(
       id: json['Id'] as String? ?? '',
       name: json['Name'] as String? ?? '未命名',
+      seriesName: json['SeriesName'] as String? ?? '',
+      seriesId: json['SeriesId'] as String? ?? '',
       type: json['Type'] as String? ?? '',
       overview: json['Overview'] as String? ?? '',
       indexNumber: (json['IndexNumber'] as num?)?.toInt() ?? 0,
       parentIndexNumber: (json['ParentIndexNumber'] as num?)?.toInt() ?? 1,
+      productionYear: (json['ProductionYear'] as num?)?.toInt() ?? 0,
+      status: json['Status'] as String? ?? '',
       communityRating: (json['CommunityRating'] as num?)?.toDouble() ?? 0.0,
       hasPrimaryImage: tags.containsKey('Primary'),
+      hasBackdrop: backdropTags.isNotEmpty,
+      isFavorite: userData['IsFavorite'] == true,
+      childCount: (json['ChildCount'] as num?)?.toInt() ?? 0,
+      playbackPositionTicks: (userData['PlaybackPositionTicks'] as num?)?.toInt() ?? 0,
+      runTimeTicks: (json['RunTimeTicks'] as num?)?.toInt() ?? 0,
       genres: genres,
+      people: people,
+      mediaSources: sources,
     );
   }
 }
@@ -67,7 +276,6 @@ class EmbyService {
     '番剧',
     '二次元',
     '新番',
-    '里番',
     'anime',
     'animation',
     'bangumi',
@@ -92,7 +300,7 @@ class EmbyService {
         'X-Emby-Client': 'IRinshoApp',
         'X-Emby-Device-Name': 'Android',
         'X-Emby-Device-Id': 'irinsho-flutter-client',
-        'X-Emby-Client-Version': '0.3.3',
+        'X-Emby-Client-Version': '0.4.0',
         if (token.isNotEmpty) 'X-Emby-Token': token,
       };
 
@@ -133,32 +341,122 @@ class EmbyService {
     }
   }
 
-  /// 尝试识别 Emby 中的动漫/动画媒体库 ID（支持按库名自动过滤）
-  static Future<List<String>> _findAnimeViewIds({
-    required String base,
+  /// 测速并返回服务器响应延迟（ms），失败返回 -1
+  static Future<int> pingServer(String serverUrl, String apiKey) async {
+    final base = normalizeServer(serverUrl);
+    if (base.isEmpty) return -1;
+    final sw = Stopwatch()..start();
+    try {
+      final res = await http
+          .get(Uri.parse('$base/System/Ping'), headers: _headers(apiKey))
+          .timeout(const Duration(seconds: 6));
+      sw.stop();
+      return res.statusCode == 200 ? sw.elapsedMilliseconds : -1;
+    } catch (_) {
+      return -1;
+    }
+  }
+
+  /// 读取服务器媒体库合集 / 分类视图
+  static Future<List<EmbyView>> fetchViews({
+    required String serverUrl,
     required String apiKey,
     required String userId,
   }) async {
     if (userId.isEmpty) return const [];
+    final base = normalizeServer(serverUrl);
+    final res = await http
+        .get(Uri.parse('$base/Users/$userId/Views'), headers: _headers(apiKey))
+        .timeout(const Duration(seconds: 10));
+    if (res.statusCode != 200) return const [];
+    final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+    return (json['Items'] as List? ?? const [])
+        .whereType<Map>()
+        .map((e) => EmbyView.fromJson(e.cast<String, dynamic>()))
+        .toList();
+  }
+
+  /// 读取服务器端「继续播放」列表
+  static Future<List<EmbyMediaItem>> fetchResumeItems({
+    required String serverUrl,
+    required String apiKey,
+    required String userId,
+    int limit = 16,
+  }) async {
+    if (userId.isEmpty) return const [];
+    final base = normalizeServer(serverUrl);
+    final uri = Uri.parse(
+      '$base/Users/$userId/Items/Resume?Recursive=true&Limit=$limit'
+      '&Fields=Overview,CommunityRating,Genres,MediaSources',
+    );
     try {
-      final uri = Uri.parse('$base/Users/$userId/Views');
-      final res = await http
-          .get(uri, headers: _headers(apiKey))
-          .timeout(const Duration(seconds: 8));
+      final res = await http.get(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 12));
       if (res.statusCode != 200) return const [];
       final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
-      final items = (json['Items'] as List? ?? const []).whereType<Map>();
-      final ids = <String>[];
-      for (final item in items) {
-        final name = (item['Name'] ?? '').toString();
-        final id = (item['Id'] ?? '').toString();
-        if (id.isNotEmpty && _matchesAnimeKeyword(name)) {
-          ids.add(id);
-        }
-      }
-      return ids;
+      return (json['Items'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => EmbyMediaItem.fromJson(e.cast<String, dynamic>()))
+          .toList();
     } catch (_) {
       return const [];
+    }
+  }
+
+  /// 读取收藏列表
+  static Future<List<EmbyMediaItem>> fetchFavorites({
+    required String serverUrl,
+    required String apiKey,
+    required String userId,
+  }) async {
+    if (userId.isEmpty) return const [];
+    final base = normalizeServer(serverUrl);
+    final uri = Uri.parse(
+      '$base/Users/$userId/Items?Filters=IsFavorite&Recursive=true'
+      '&IncludeItemTypes=Series,Movie'
+      '&Fields=Overview,CommunityRating,Genres,ProductionYear,ChildCount',
+    );
+    final res = await http.get(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 12));
+    if (res.statusCode != 200) return const [];
+    final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+    return (json['Items'] as List? ?? const [])
+        .whereType<Map>()
+        .map((e) => EmbyMediaItem.fromJson(e.cast<String, dynamic>()))
+        .toList();
+  }
+
+  static Future<void> setFavorite({
+    required String serverUrl,
+    required String apiKey,
+    required String userId,
+    required String itemId,
+    required bool favorite,
+  }) async {
+    if (userId.isEmpty) return;
+    final base = normalizeServer(serverUrl);
+    final uri = Uri.parse('$base/Users/$userId/FavoriteItems/$itemId');
+    if (favorite) {
+      await http.post(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 8));
+    } else {
+      await http.delete(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 8));
+    }
+  }
+
+  static Future<EmbyMediaItem?> fetchItemDetail({
+    required String serverUrl,
+    required String apiKey,
+    required String userId,
+    required String itemId,
+  }) async {
+    final base = normalizeServer(serverUrl);
+    final path = userId.isNotEmpty ? '/Users/$userId/Items/$itemId' : '/Items/$itemId';
+    final uri = Uri.parse('$base$path?Fields=Overview,CommunityRating,Genres,People,MediaSources,Status');
+    try {
+      final res = await http.get(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 12));
+      if (res.statusCode != 200) return null;
+      final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+      return EmbyMediaItem.fromJson(json);
+    } catch (_) {
+      return null;
     }
   }
 
@@ -167,20 +465,25 @@ class EmbyService {
     required String apiKey,
     required String userId,
     bool animeOnly = true,
+    String parentId = '',
     String searchTerm = '',
   }) async {
     final base = normalizeServer(serverUrl);
     final userPath = userId.isNotEmpty ? '/Users/$userId/Items' : '/Items';
 
     List<String> animeParentIds = const [];
-    if (animeOnly) {
-      animeParentIds = await _findAnimeViewIds(base: base, apiKey: apiKey, userId: userId);
+    if (animeOnly && parentId.isEmpty) {
+      final views = await fetchViews(serverUrl: serverUrl, apiKey: apiKey, userId: userId);
+      animeParentIds = views
+          .where((v) => v.id.isNotEmpty && _matchesAnimeKeyword(v.name))
+          .map((v) => v.id)
+          .toList();
     }
 
     final query = <String, String>{
       'IncludeItemTypes': 'Series,Movie',
       'Recursive': 'true',
-      'Fields': 'Overview,CommunityRating,Genres',
+      'Fields': 'Overview,CommunityRating,Genres,ProductionYear,ChildCount,MediaSources',
       'SortBy': 'DateLastContentAdded,SortName',
       'SortOrder': 'Descending',
       'Limit': '60',
@@ -188,15 +491,15 @@ class EmbyService {
     if (searchTerm.trim().isNotEmpty) {
       query['SearchTerm'] = searchTerm.trim();
     }
-    if (animeOnly && animeParentIds.isNotEmpty) {
+    if (parentId.isNotEmpty) {
+      query['ParentId'] = parentId;
+    } else if (animeOnly && animeParentIds.isNotEmpty) {
       query['ParentId'] = animeParentIds.first;
     }
 
     final uri = Uri.parse('$base$userPath').replace(queryParameters: query);
     try {
-      final res = await http
-          .get(uri, headers: _headers(apiKey))
-          .timeout(const Duration(seconds: 14));
+      final res = await http.get(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 14));
       if (res.statusCode == 401) {
         throw Exception('Emby 凭据已失效，请重新连接');
       }
@@ -209,8 +512,7 @@ class EmbyService {
           .map((e) => EmbyMediaItem.fromJson(e.cast<String, dynamic>()))
           .toList();
 
-      // 若没有独立命名为“动漫/动画/番剧”的媒体库，则按 Genres 标签二次过滤
-      if (animeOnly && animeParentIds.isEmpty) {
+      if (parentId.isEmpty && animeOnly && animeParentIds.isEmpty) {
         final filtered = items
             .where((item) => item.genres.any((g) => _matchesAnimeKeyword(g)))
             .toList();
@@ -235,11 +537,9 @@ class EmbyService {
     final base = normalizeServer(serverUrl);
     final userQuery = userId.isNotEmpty ? 'UserId=$userId&' : '';
     final uri = Uri.parse(
-      '$base/Shows/$seriesId/Episodes?${userQuery}Fields=Overview',
+      '$base/Shows/$seriesId/Episodes?${userQuery}Fields=Overview,MediaSources,CommunityRating',
     );
-    final res = await http
-        .get(uri, headers: _headers(apiKey))
-        .timeout(const Duration(seconds: 14));
+    final res = await http.get(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 14));
     if (res.statusCode != 200) {
       throw Exception('获取分集失败（HTTP ${res.statusCode}）');
     }
@@ -255,7 +555,16 @@ class EmbyService {
     return '$base/Items/$itemId/Images/Primary?maxWidth=480&quality=88';
   }
 
-  /// 直链在线流式播放（不下载到本地，供 media_kit / libmpv 直接播放）
+  static String backdropImageUrl(String serverUrl, String itemId) {
+    final base = normalizeServer(serverUrl);
+    return '$base/Items/$itemId/Images/Backdrop/0?maxWidth=1280&quality=88';
+  }
+
+  static String personImageUrl(String serverUrl, String personId) {
+    final base = normalizeServer(serverUrl);
+    return '$base/Items/$personId/Images/Primary?maxWidth=240&quality=82';
+  }
+
   static String streamUrl({
     required String serverUrl,
     required String apiKey,

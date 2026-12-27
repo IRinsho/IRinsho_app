@@ -1,12 +1,17 @@
+import 'dart:math' as math;
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 
 import '../data/bangumi_service.dart';
 import '../data/custom_source_service.dart';
 import '../data/emby_service.dart';
+import '../data/tmdb_service.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import '../widgets/bounce_tap.dart';
 import '../widgets/media_logo_title.dart';
+import 'anime_detail_page.dart';
 import 'player_page.dart';
 
 class AnimePage extends StatefulWidget {
@@ -19,286 +24,162 @@ class AnimePage extends StatefulWidget {
 }
 
 class _AnimePageState extends State<AnimePage> {
-  int _section = 0; // 0 = Bangumi 放送表, 1 = Emby 影院, 2 = 自定义在线源
-  int _weekday = DateTime.now().weekday; // 1..7
+  int _tab = 0; // 0=首页, 1=收藏, 2=服务器, 3=我的
 
   // Bangumi state
-  final TextEditingController _bgmQueryCtrl = TextEditingController();
   List<BangumiDay> _days = const [];
-  List<BangumiAnime> _bgmSearchResults = const [];
-  bool _bgmInSearch = false;
-  bool _bgmSearching = false;
   Map<int, int> _watched = {};
+  final Map<int, String> _weekdayCoverCache = {};
   bool _bgmLoading = true;
-  String? _bgmError;
 
   // Emby state
-  final TextEditingController _embyQueryCtrl = TextEditingController();
   List<EmbyMediaItem> _embyItems = const [];
+  List<EmbyMediaItem> _resumeItems = const [];
+  List<EmbyMediaItem> _favorites = const [];
+  List<EmbyView> _views = const [];
+  int _pingMs = -1;
   bool _embyLoading = false;
-  String? _embyError;
-
-  // Custom source state
-  final TextEditingController _customQueryCtrl = TextEditingController();
-  List<CustomMediaItem> _customItems = const [];
-  bool _customLoading = false;
-  String? _customError;
 
   @override
   void initState() {
     super.initState();
     _loadBangumi();
     if (widget.settings.hasEmbyConfig) {
-      _loadEmby();
+      _loadEmbyAll();
     }
   }
 
-  @override
-  void dispose() {
-    _bgmQueryCtrl.dispose();
-    _embyQueryCtrl.dispose();
-    _customQueryCtrl.dispose();
-    super.dispose();
-  }
-
   Future<void> _loadBangumi() async {
-    setState(() {
-      _bgmLoading = true;
-      _bgmError = null;
-    });
+    setState(() => _bgmLoading = true);
     try {
       final results = await Future.wait([
         BangumiService.fetchCalendar(),
         BangumiService.loadWatchedMap(),
       ]);
       if (!mounted) return;
+      final days = results[0] as List<BangumiDay>;
+      final rng = math.Random();
+      for (final d in days) {
+        final withImg = d.items.where((a) => a.imageUrl.isNotEmpty).toList();
+        if (withImg.isNotEmpty && !_weekdayCoverCache.containsKey(d.weekdayId)) {
+          _weekdayCoverCache[d.weekdayId] = withImg[rng.nextInt(withImg.length)].imageUrl;
+        }
+      }
       setState(() {
-        _days = results[0] as List<BangumiDay>;
+        _days = days;
         _watched = results[1] as Map<int, int>;
       });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _bgmError = e.toString().replaceFirst('Exception: ', ''));
+    } catch (_) {
     } finally {
       if (mounted) setState(() => _bgmLoading = false);
     }
   }
 
-  Future<void> _runBangumiSearch() async {
-    final q = _bgmQueryCtrl.text.trim();
-    if (q.isEmpty) {
+  Future<void> _loadEmbyAll() async {
+    final s = widget.settings;
+    if (!s.hasEmbyConfig) return;
+    setState(() => _embyLoading = true);
+    try {
+      final results = await Future.wait([
+        EmbyService.fetchLibrary(
+          serverUrl: s.embyServerUrl,
+          apiKey: s.embyApiKey,
+          userId: s.embyUserId,
+          animeOnly: s.embyAnimeOnly,
+        ),
+        EmbyService.fetchResumeItems(
+          serverUrl: s.embyServerUrl,
+          apiKey: s.embyApiKey,
+          userId: s.embyUserId,
+        ),
+        EmbyService.fetchFavorites(
+          serverUrl: s.embyServerUrl,
+          apiKey: s.embyApiKey,
+          userId: s.embyUserId,
+        ),
+        EmbyService.fetchViews(
+          serverUrl: s.embyServerUrl,
+          apiKey: s.embyApiKey,
+          userId: s.embyUserId,
+        ),
+        EmbyService.pingServer(s.embyServerUrl, s.embyApiKey),
+      ]);
+      if (!mounted) return;
       setState(() {
-        _bgmInSearch = false;
-        _bgmSearchResults = const [];
+        _embyItems = results[0] as List<EmbyMediaItem>;
+        _resumeItems = results[1] as List<EmbyMediaItem>;
+        _favorites = results[2] as List<EmbyMediaItem>;
+        _views = results[3] as List<EmbyView>;
+        _pingMs = results[4] as int;
       });
-      return;
-    }
-    setState(() {
-      _bgmInSearch = true;
-      _bgmSearching = true;
-      _bgmError = null;
-    });
-    try {
-      final list = await BangumiService.searchSubjects(q);
-      if (!mounted) return;
-      setState(() => _bgmSearchResults = list);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _bgmError = e.toString().replaceFirst('Exception: ', ''));
-    } finally {
-      if (mounted) setState(() => _bgmSearching = false);
-    }
-  }
-
-  Future<void> _loadEmby() async {
-    if (!widget.settings.hasEmbyConfig) return;
-    setState(() {
-      _embyLoading = true;
-      _embyError = null;
-    });
-    try {
-      final items = await EmbyService.fetchLibrary(
-        serverUrl: widget.settings.embyServerUrl,
-        apiKey: widget.settings.embyApiKey,
-        userId: widget.settings.embyUserId,
-        animeOnly: widget.settings.embyAnimeOnly,
-        searchTerm: _embyQueryCtrl.text,
-      );
-      if (!mounted) return;
-      setState(() => _embyItems = items);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _embyError = e.toString().replaceFirst('Exception: ', ''));
+    } catch (_) {
     } finally {
       if (mounted) setState(() => _embyLoading = false);
     }
   }
 
-  Future<void> _updateWatched(BangumiAnime anime, int ep) async {
-    await BangumiService.setWatchedEpisode(anime.id, ep);
-    if (!mounted) return;
-    setState(() {
-      if (ep <= 0) {
-        _watched.remove(anime.id);
-      } else {
-        _watched[anime.id] = ep;
-      }
+  void _openDetail(EmbyMediaItem item) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AnimeDetailPage(settings: widget.settings, initialItem: item),
+      ),
+    ).then((_) {
+      if (widget.settings.hasEmbyConfig) _loadEmbyAll();
     });
   }
 
-  void _openAnimeSheet(BangumiAnime anime, IrPalette p) {
-    final ep = _watched[anime.id] ?? 0;
+  void _openWeekdayPage(BangumiDay day) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => _BangumiWeekdayPage(
+          day: day,
+          watched: _watched,
+          settings: widget.settings,
+          onUpdateWatched: (id, ep) async {
+            await BangumiService.setWatchedEpisode(id, ep);
+            if (!mounted) return;
+            setState(() {
+              if (ep <= 0) {
+                _watched.remove(id);
+              } else {
+                _watched[id] = ep;
+              }
+            });
+          },
+        ),
+      ),
+    );
+  }
+
+  void _openViewCollection(EmbyView view) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => _EmbyCollectionPage(
+          view: view,
+          settings: widget.settings,
+          onSelect: _openDetail,
+        ),
+      ),
+    );
+  }
+
+  void _openUnifiedSearch() {
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: p.bg2,
+      backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) {
-          final current = _watched[anime.id] ?? ep;
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 22),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 38,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: p.line,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(12),
-                        child: SizedBox(
-                          width: 82,
-                          height: 114,
-                          child: anime.imageUrl.isNotEmpty
-                              ? Image.network(anime.imageUrl, fit: BoxFit.cover)
-                              : Container(color: p.panel),
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            MediaLogoTitle(
-                              tmdbApiKey: widget.settings.tmdbApiKey,
-                              title: anime.displayName,
-                              altTitle: anime.name,
-                              maxHeight: 46,
-                              maxWidth: 210,
-                              fallbackStyle: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: p.ink),
-                            ),
-                            if (anime.name.isNotEmpty && anime.name != anime.displayName) ...[
-                              const SizedBox(height: 4),
-                              Text(anime.name, style: TextStyle(fontSize: 12, color: p.ink3)),
-                            ],
-                            const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 8,
-                              children: [
-                                if (anime.score > 0)
-                                  Text(
-                                    '★ ${anime.score.toStringAsFixed(1)}',
-                                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: p.accentLight),
-                                  ),
-                                if (anime.airDate.isNotEmpty)
-                                  Text(anime.airDate, style: TextStyle(fontSize: 12.5, color: p.ink2)),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (anime.summary.isNotEmpty) ...[
-                    const SizedBox(height: 14),
-                    Text(
-                      anime.summary,
-                      maxLines: 5,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 13.5, height: 1.55, color: p.ink2),
-                    ),
-                  ],
-                  const SizedBox(height: 18),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: p.panel,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: p.line),
-                    ),
-                    child: Row(
-                      children: [
-                        Text('追番进度', style: TextStyle(color: p.ink, fontSize: 14, fontWeight: FontWeight.w600)),
-                        const Spacer(),
-                        IconButton(
-                          icon: Icon(Icons.remove_circle_outline_rounded, color: p.ink2),
-                          onPressed: current <= 0
-                              ? null
-                              : () async {
-                                  await _updateWatched(anime, current - 1);
-                                  setSheetState(() {});
-                                },
-                        ),
-                        Text(
-                          current == 0 ? '未看' : '看到第 $current 集',
-                          style: TextStyle(color: p.accentLight, fontWeight: FontWeight.w700, fontSize: 14),
-                        ),
-                        IconButton(
-                          icon: Icon(Icons.add_circle_rounded, color: p.accentLight),
-                          onPressed: () async {
-                            await _updateWatched(anime, current + 1);
-                            setSheetState(() {});
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: p.accent,
-                        foregroundColor: Colors.white,
-                        shape: const StadiumBorder(),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                      icon: const Icon(Icons.play_circle_outline_rounded, size: 20),
-                      label: const Text('去 Emby 在线观看'),
-                      onPressed: () {
-                        Navigator.of(ctx).pop();
-                        setState(() => _section = 1);
-                        if (!widget.settings.hasEmbyConfig) {
-                          _showEmbyConnectDialog(p);
-                        }
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
+      builder: (_) => _UnifiedSearchSheet(
+        settings: widget.settings,
+        onSelectEmby: (item) {
+          Navigator.of(context).pop();
+          _openDetail(item);
         },
       ),
     );
   }
 
-  void _showEmbyConnectDialog(IrPalette p) {
+  void _showEmbyConnectDialog() {
+    final p = IrPalette.dark;
     final urlCtrl = TextEditingController(text: widget.settings.embyServerUrl);
     final userCtrl = TextEditingController();
     final passCtrl = TextEditingController();
@@ -311,20 +192,16 @@ class _AnimePageState extends State<AnimePage> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
-          backgroundColor: p.bg2,
-          title: Text('连接 Emby 服务器', style: TextStyle(color: p.ink, fontSize: 18, fontWeight: FontWeight.w700)),
+          backgroundColor: const Color(0xFF141826),
+          title: const Text('连接 Emby 服务器', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 TextField(
                   controller: urlCtrl,
-                  style: TextStyle(color: p.ink, fontSize: 13.5),
-                  decoration: const InputDecoration(
-                    labelText: '服务器地址',
-                    hintText: 'https://your-emby:8096',
-                  ),
+                  style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                  decoration: const InputDecoration(labelText: '服务器地址', hintText: 'https://your-emby:8096'),
                 ),
                 const SizedBox(height: 12),
                 SegmentedButton<bool>(
@@ -338,36 +215,20 @@ class _AnimePageState extends State<AnimePage> {
                 ),
                 const SizedBox(height: 12),
                 if (!useApiKey) ...[
-                  TextField(
-                    controller: userCtrl,
-                    style: TextStyle(color: p.ink, fontSize: 13.5),
-                    decoration: const InputDecoration(labelText: '用户名'),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: passCtrl,
-                    obscureText: true,
-                    style: TextStyle(color: p.ink, fontSize: 13.5),
-                    decoration: const InputDecoration(labelText: '密码'),
-                  ),
+                  TextField(controller: userCtrl, style: const TextStyle(color: Colors.white), decoration: const InputDecoration(labelText: '用户名')),
+                  const SizedBox(height: 8),
+                  TextField(controller: passCtrl, obscureText: true, style: const TextStyle(color: Colors.white), decoration: const InputDecoration(labelText: '密码')),
                 ] else
-                  TextField(
-                    controller: keyCtrl,
-                    style: TextStyle(color: p.ink, fontSize: 13.5),
-                    decoration: const InputDecoration(labelText: 'Emby API Key'),
-                  ),
+                  TextField(controller: keyCtrl, style: const TextStyle(color: Colors.white), decoration: const InputDecoration(labelText: 'API Key')),
                 if (err != null) ...[
                   const SizedBox(height: 10),
-                  Text(err!, style: const TextStyle(color: Color(0xFFEF4444), fontSize: 12.5)),
+                  Text(err!, style: const TextStyle(color: Color(0xFFEF4444), fontSize: 12)),
                 ],
               ],
             ),
           ),
           actions: [
-            TextButton(
-              onPressed: busy ? null : () => Navigator.of(ctx).pop(),
-              child: Text('取消', style: TextStyle(color: p.ink2)),
-            ),
+            TextButton(onPressed: busy ? null : () => Navigator.of(ctx).pop(), child: const Text('取消')),
             FilledButton(
               style: FilledButton.styleFrom(backgroundColor: p.accent, foregroundColor: Colors.white),
               onPressed: busy
@@ -379,9 +240,6 @@ class _AnimePageState extends State<AnimePage> {
                       });
                       try {
                         if (useApiKey) {
-                          if (urlCtrl.text.trim().isEmpty || keyCtrl.text.trim().isEmpty) {
-                            throw Exception('请填写服务器地址与 API Key');
-                          }
                           await widget.settings.saveEmbyConfig(
                             serverUrl: EmbyService.normalizeServer(urlCtrl.text),
                             apiKey: keyCtrl.text.trim(),
@@ -401,7 +259,7 @@ class _AnimePageState extends State<AnimePage> {
                         }
                         if (!ctx.mounted) return;
                         Navigator.of(ctx).pop();
-                        _loadEmby();
+                        _loadEmbyAll();
                       } catch (e) {
                         setDlg(() {
                           err = e.toString().replaceFirst('Exception: ', '');
@@ -417,1072 +275,281 @@ class _AnimePageState extends State<AnimePage> {
     );
   }
 
-  Future<void> _openEmbyItem(EmbyMediaItem item, IrPalette p) async {
-    if (!item.isSeries) {
-      final url = EmbyService.streamUrl(
-        serverUrl: widget.settings.embyServerUrl,
-        apiKey: widget.settings.embyApiKey,
-        itemId: item.id,
-      );
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => PlayerPage(
-            itemId: item.id,
-            title: item.name,
-            seriesName: item.name,
-            preferMovie: true,
-            streamUrl: url,
-            settings: widget.settings,
-          ),
-        ),
-      );
-      return;
-    }
-
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: p.bg2,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
-      ),
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.58,
-        maxChildSize: 0.88,
-        builder: (ctx, scrollCtrl) => FutureBuilder<List<EmbyMediaItem>>(
-          future: EmbyService.fetchEpisodes(
-            serverUrl: widget.settings.embyServerUrl,
-            apiKey: widget.settings.embyApiKey,
-            userId: widget.settings.embyUserId,
-            seriesId: item.id,
-          ),
-          builder: (ctx, snap) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 10),
-                  child: MediaLogoTitle(
-                    tmdbApiKey: widget.settings.tmdbApiKey,
-                    title: item.name,
-                    maxHeight: 42,
-                    maxWidth: 230,
-                    maxLines: 1,
-                    fallbackStyle: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: p.ink),
-                  ),
-                ),
-                Divider(height: 1, color: p.line),
-                Expanded(
-                  child: snap.connectionState == ConnectionState.waiting
-                      ? Center(child: CircularProgressIndicator(color: p.accentLight))
-                      : snap.hasError
-                          ? Center(
-                              child: Text(
-                                '${snap.error}'.replaceFirst('Exception: ', ''),
-                                style: TextStyle(color: p.ink3),
-                              ),
-                            )
-                          : ListView.separated(
-                              controller: scrollCtrl,
-                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-                              itemCount: snap.data?.length ?? 0,
-                              separatorBuilder: (_, __) => const SizedBox(height: 8),
-                              itemBuilder: (_, i) {
-                                final ep = snap.data![i];
-                                final label = ep.indexNumber > 0
-                                    ? 'S${ep.parentIndexNumber}E${ep.indexNumber.toString().padLeft(2, '0')}  ${ep.name}'
-                                    : ep.name;
-                                return ListTile(
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(14),
-                                    side: BorderSide(color: p.line),
-                                  ),
-                                  tileColor: p.panel,
-                                  leading: Icon(Icons.play_circle_filled_rounded, color: p.accentLight),
-                                  title: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.ink, fontSize: 14.5)),
-                                  onTap: () {
-                                    Navigator.of(ctx).pop();
-                                    final url = EmbyService.streamUrl(
-                                      serverUrl: widget.settings.embyServerUrl,
-                                      apiKey: widget.settings.embyApiKey,
-                                      itemId: ep.id,
-                                    );
-                                    Navigator.of(context).push(
-                                      MaterialPageRoute(
-                                        builder: (_) => PlayerPage(
-                                          itemId: ep.id,
-                                          title: '${item.name} · $label',
-                                          seriesName: item.name,
-                                          episodeNumber: ep.indexNumber > 0 ? ep.indexNumber : null,
-                                          streamUrl: url,
-                                          settings: widget.settings,
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                );
-                              },
-                            ),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    final p = IrPalette.of(context);
-    return SafeArea(
-      bottom: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      'ANIME / 03',
-                      style: TextStyle(fontSize: 11, letterSpacing: 2, color: p.accentLight, fontWeight: FontWeight.w600),
+    final pages = [
+      _buildHomeTab(),
+      _buildFavoritesTab(),
+      _buildServersTab(),
+      _buildProfileSettingsTab(),
+    ];
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF0A0C14),
+      extendBody: true,
+      body: pages[_tab],
+      bottomNavigationBar: SafeArea(
+        minimum: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: _AnimeDock(
+                currentIndex: _tab,
+                onChanged: (i) => setState(() => _tab = i),
+              ),
+            ),
+            const SizedBox(width: 12),
+            GestureDetector(
+              onTap: _openUnifiedSearch,
+              child: ClipOval(
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                  child: Container(
+                    width: 58,
+                    height: 58,
+                    decoration: BoxDecoration(
+                      color: const Color(0xB8181B2A),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
                     ),
-                    const Spacer(),
-                    if (_section == 1 && widget.settings.hasEmbyConfig)
-                      IconButton(
-                        tooltip: '切换/断开 Emby',
-                        icon: Icon(Icons.settings_ethernet_rounded, size: 20, color: p.ink2),
-                        onPressed: () => _showEmbyConnectDialog(p),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  _section == 0
-                      ? '每日放送表'
-                      : _section == 1
-                          ? 'Emby 影院'
-                          : '自定义在线源',
-                  style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700, color: p.ink),
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: SegmentedButton<int>(
-                    showSelectedIcon: false,
-                    segments: const [
-                      ButtonSegment(value: 0, label: Text('Bangumi')),
-                      ButtonSegment(value: 1, label: Text('Emby')),
-                      ButtonSegment(value: 2, label: Text('在线源')),
-                    ],
-                    selected: {_section},
-                    onSelectionChanged: (set) {
-                      setState(() => _section = set.first);
-                      if (_section == 1 && widget.settings.hasEmbyConfig && _embyItems.isEmpty) {
-                        _loadEmby();
-                      }
-                    },
-                    style: ButtonStyle(
-                      backgroundColor: WidgetStateProperty.resolveWith(
-                        (st) => st.contains(WidgetState.selected)
-                            ? p.accent.withValues(alpha: p.isDark ? 0.34 : 0.16)
-                            : p.panel,
-                      ),
-                      foregroundColor: WidgetStateProperty.resolveWith(
-                        (st) => st.contains(WidgetState.selected) ? p.ink : p.ink2,
-                      ),
-                      side: WidgetStatePropertyAll(BorderSide(color: p.line)),
-                    ),
+                    child: const Icon(Icons.search_rounded, color: Colors.white, size: 24),
                   ),
                 ),
-              ],
+              ),
             ),
-          ),
-          Expanded(
-            child: _section == 0
-                ? _buildBangumiView(p)
-                : _section == 1
-                    ? _buildEmbyView(p)
-                    : _buildCustomSourceView(p),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildBangumiView(IrPalette p) {
-    if (_bgmLoading) {
-      return Center(child: CircularProgressIndicator(color: p.accentLight));
-    }
-    if (_bgmError != null && _days.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(_bgmError!, style: TextStyle(color: p.ink3)),
-            const SizedBox(height: 12),
-            TextButton(onPressed: _loadBangumi, child: const Text('重试')),
-          ],
-        ),
-      );
-    }
+  /* ================= 图 1：番剧独立首页 ================= */
+  Widget _buildHomeTab() {
+    final s = widget.settings;
+    final heroEmby = _embyItems.isNotEmpty ? _embyItems.first : null;
+    final heroBgm = (_days.isNotEmpty && _days.first.items.isNotEmpty) ? _days.first.items.first : null;
+    final heroTitle = heroEmby?.displayTitle ?? heroBgm?.displayName ?? 'IRinsho 番剧';
+    final heroOverview = heroEmby?.overview ?? heroBgm?.summary ?? '连接 Emby 服务器后即可同步继续播放与合集分类。';
+    final heroImage = heroEmby != null
+        ? (heroEmby.hasBackdrop
+            ? EmbyService.backdropImageUrl(s.embyServerUrl, heroEmby.id)
+            : EmbyService.imageUrl(s.embyServerUrl, heroEmby.id))
+        : (heroBgm?.imageUrl ?? '');
 
-    final currentDay = _days.firstWhere(
-      (d) => d.weekdayId == _weekday,
-      orElse: () => _days.isNotEmpty ? _days.first : const BangumiDay(weekdayId: 1, label: '星期一', items: []),
-    );
-    final items = _bgmInSearch ? _bgmSearchResults : currentDay.items;
-    final featured = items.isNotEmpty ? items.first : null;
-
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _bgmQueryCtrl,
-                  style: TextStyle(color: p.ink, fontSize: 13.5),
-                  onSubmitted: (_) => _runBangumiSearch(),
-                  decoration: InputDecoration(
-                    hintText: '搜索番剧名称…',
-                    prefixIcon: Icon(Icons.search_rounded, size: 18, color: p.ink3),
-                    suffixIcon: _bgmInSearch
-                        ? IconButton(
-                            icon: Icon(Icons.close_rounded, size: 18, color: p.ink3),
-                            onPressed: () {
-                              _bgmQueryCtrl.clear();
-                              setState(() {
-                                _bgmInSearch = false;
-                                _bgmSearchResults = const [];
-                              });
-                            },
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: p.panel,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(color: p.line),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(color: p.line),
+    return CustomScrollView(
+      slivers: [
+        // 顶部全屏动漫海报 Hero（左上返回 + 服务器徽章，底部居中 TMDB Logo + 简介）
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: 455,
+            child: GestureDetector(
+              onTap: heroEmby != null ? () => _openDetail(heroEmby) : null,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (heroImage.isNotEmpty)
+                    Image.network(
+                      heroImage,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(color: const Color(0xFF141826)),
+                    )
+                  else
+                    Container(color: const Color(0xFF141826)),
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: [0.0, 0.45, 0.85, 1.0],
+                        colors: [
+                          Color(0x66000000),
+                          Colors.transparent,
+                          Color(0xD90A0C14),
+                          Color(0xFF0A0C14),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: p.accent,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                ),
-                onPressed: _bgmSearching ? null : _runBangumiSearch,
-                child: Text(_bgmSearching ? '…' : '搜索'),
-              ),
-            ],
-          ),
-        ),
-        if (!_bgmInSearch)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: SizedBox(
-              height: 36,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                itemCount: _days.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (_, i) {
-                  final d = _days[i];
-                  final active = d.weekdayId == _weekday;
-                  return ChoiceChip(
-                    label: Text(d.label.replaceFirst('星期', '周')),
-                    selected: active,
-                    onSelected: (_) => setState(() => _weekday = d.weekdayId),
-                    selectedColor: p.accent.withValues(alpha: p.isDark ? 0.34 : 0.16),
-                    backgroundColor: p.panel,
-                    labelStyle: TextStyle(
-                      color: active ? p.ink : p.ink2,
-                      fontSize: 12.5,
-                      fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                    ),
-                    side: BorderSide(color: active ? p.accentLight : p.line),
-                  );
-                },
-              ),
-            ),
-          ),
-        if (_bgmSearching)
-          Expanded(child: Center(child: CircularProgressIndicator(color: p.accentLight)))
-        else
-          Expanded(
-            child: CustomScrollView(
-              slivers: [
-                if (featured != null && !_bgmInSearch)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
-                      child: BounceTap(
-                        enabled: widget.settings.springMotion,
-                        onTap: () => _openAnimeSheet(featured, p),
-                        child: Container(
-                          height: 158,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(22),
-                            border: Border.all(color: p.line),
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              if (featured.imageUrl.isNotEmpty)
-                                Image.network(featured.imageUrl, fit: BoxFit.cover)
-                              else
-                                Container(color: p.panelElevated),
-                              Positioned.fill(
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.centerLeft,
-                                      end: Alignment.centerRight,
-                                      colors: [
-                                        Colors.black.withValues(alpha: 0.88),
-                                        Colors.black.withValues(alpha: 0.42),
-                                        Colors.black.withValues(alpha: 0.18),
+                  SafeArea(
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        child: Row(
+                          children: [
+                            // 返回档案主 App
+                            _CircleBlurBtn(
+                              icon: Icons.arrow_back_ios_new_rounded,
+                              onTap: () => Navigator.of(context).pop(),
+                            ),
+                            const SizedBox(width: 10),
+                            GestureDetector(
+                              onTap: () => setState(() => _tab = 2),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(999),
+                                child: BackdropFilter(
+                                  filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(alpha: 0.36),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.dns_rounded,
+                                          size: 14,
+                                          color: s.hasEmbyConfig ? const Color(0xFF4ADE80) : Colors.white54,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          s.hasEmbyConfig ? 'Emby' : '未连接',
+                                          style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700),
+                                        ),
                                       ],
                                     ),
                                   ),
                                 ),
                               ),
-                              Padding(
-                                padding: const EdgeInsets.all(16),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        mainAxisAlignment: MainAxisAlignment.end,
-                                        children: [
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                            decoration: BoxDecoration(
-                                              color: p.accent.withValues(alpha: 0.9),
-                                              borderRadius: BorderRadius.circular(999),
-                                            ),
-                                            child: Text(
-                                              featured.score > 0
-                                                  ? '今日焦点 · ★ ${featured.score.toStringAsFixed(1)}'
-                                                  : '今日焦点',
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 10.5,
-                                                fontWeight: FontWeight.w700,
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(height: 8),
-                                          MediaLogoTitle(
-                                            tmdbApiKey: widget.settings.tmdbApiKey,
-                                            title: featured.displayName,
-                                            altTitle: featured.name,
-                                            maxHeight: 44,
-                                            maxWidth: 190,
-                                            alignment: Alignment.centerLeft,
-                                            maxLines: 2,
-                                            fallbackStyle: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 19,
-                                              fontWeight: FontWeight.w700,
-                                              height: 1.2,
-                                            ),
-                                          ),
-                                          if (featured.summary.isNotEmpty) ...[
-                                            const SizedBox(height: 6),
-                                            Text(
-                                              featured.summary,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(color: Colors.white70, fontSize: 12),
-                                            ),
-                                          ],
-                                        ],
-                                      ),
+                            ),
+                            const Spacer(),
+                            _CircleBlurBtn(
+                              icon: Icons.refresh_rounded,
+                              onTap: () {
+                                _loadBangumi();
+                                _loadEmbyAll();
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: 20,
+                    right: 20,
+                    bottom: 14,
+                    child: Column(
+                      children: [
+                        MediaLogoTitle(
+                          tmdbApiKey: s.tmdbApiKey,
+                          title: heroTitle,
+                          preferMovie: heroEmby != null && !heroEmby.isSeries,
+                          maxHeight: 74,
+                          maxWidth: 260,
+                          alignment: Alignment.center,
+                          fallbackStyle: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 28,
+                            fontWeight: FontWeight.w800,
+                            shadows: [Shadow(color: Colors.black87, blurRadius: 12)],
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        if (heroEmby != null && heroEmby.genres.isNotEmpty)
+                          Wrap(
+                            spacing: 6,
+                            alignment: WrapAlignment.center,
+                            children: heroEmby.genres
+                                .take(3)
+                                .map(
+                                  (g) => Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(alpha: 0.16),
+                                      borderRadius: BorderRadius.circular(999),
                                     ),
-                                    const SizedBox(width: 12),
-                                    if (featured.imageUrl.isNotEmpty)
-                                      ClipRRect(
-                                        borderRadius: BorderRadius.circular(12),
-                                        child: Image.network(
-                                          featured.imageUrl,
-                                          width: 82,
-                                          height: 120,
-                                          fit: BoxFit.cover,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ],
+                                    child: Text(g, style: const TextStyle(color: Colors.white, fontSize: 10.5)),
+                                  ),
+                                )
+                                .toList(),
                           ),
-                        ),
-                      ),
-                    ),
-                  ),
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 114),
-                  sliver: SliverGrid(
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 2,
-                      mainAxisSpacing: 12,
-                      crossAxisSpacing: 12,
-                      childAspectRatio: 0.68,
-                    ),
-                    delegate: SliverChildBuilderDelegate(
-                      (_, i) {
-                        final anime = items[i];
-                        final ep = _watched[anime.id] ?? 0;
-              return BounceTap(
-                enabled: widget.settings.springMotion,
-                onTap: () => _openAnimeSheet(anime, p),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: p.panel,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: p.line),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (anime.imageUrl.isNotEmpty)
-                        Image.network(
-                          anime.imageUrl,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Container(color: p.panelElevated),
-                        )
-                      else
-                        Container(color: p.panelElevated),
-                      // 底部暗渐变衬托 TMDB Logo 标志
-                      Positioned.fill(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              stops: const [0.45, 1.0],
-                              colors: [
-                                Colors.transparent,
-                                Colors.black.withValues(alpha: 0.88),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (anime.score > 0)
-                        Positioned(
-                          top: 8,
-                          right: 8,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.68),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              anime.score.toStringAsFixed(1),
-                              style: const TextStyle(color: Color(0xFFFDE047), fontSize: 11, fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                        ),
-                      if (ep > 0)
-                        Positioned(
-                          top: 8,
-                          left: 8,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: p.accent,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              '第 $ep 集',
-                              style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                        ),
-                      Positioned(
-                        left: 10,
-                        right: 10,
-                        bottom: 10,
-                        child: MediaLogoTitle(
-                          tmdbApiKey: widget.settings.tmdbApiKey,
-                          title: anime.displayName,
-                          altTitle: anime.name,
-                          maxHeight: 40,
-                          maxWidth: 140,
-                          alignment: Alignment.bottomLeft,
-                          fallbackStyle: const TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                            height: 1.25,
-                            shadows: [Shadow(color: Colors.black87, blurRadius: 6)],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-                      },
-                      childCount: items.length,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildEmbyView(IrPalette p) {
-    if (!widget.settings.hasEmbyConfig) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(28),
-          child: Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: p.panel,
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: p.line),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.live_tv_rounded, size: 46, color: p.accentLight),
-                const SizedBox(height: 14),
-                Text('连接你的 Emby 服务器', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: p.ink)),
-                const SizedBox(height: 8),
-                Text(
-                  '使用 media_kit 直连在线流式播放，不下载占用手机空间。',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 13, height: 1.55, color: p.ink2),
-                ),
-                const SizedBox(height: 18),
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: p.accent,
-                    foregroundColor: Colors.white,
-                    shape: const StadiumBorder(),
-                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                  ),
-                  icon: const Icon(Icons.link_rounded),
-                  label: const Text('立即连接'),
-                  onPressed: () => _showEmbyConnectDialog(p),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    if (_embyLoading) {
-      return Center(child: CircularProgressIndicator(color: p.accentLight));
-    }
-    if (_embyError != null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(_embyError!, style: TextStyle(color: p.ink3)),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextButton(onPressed: _loadEmby, child: const Text('重试')),
-                TextButton(onPressed: () => _showEmbyConnectDialog(p), child: const Text('重新配置')),
-              ],
-            ),
-          ],
-        ),
-      );
-    }
-
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _embyQueryCtrl,
-                  style: TextStyle(color: p.ink, fontSize: 13.5),
-                  onSubmitted: (_) => _loadEmby(),
-                  decoration: InputDecoration(
-                    hintText: '搜索 Emby 动漫…',
-                    prefixIcon: Icon(Icons.search_rounded, size: 18, color: p.ink3),
-                    suffixIcon: _embyQueryCtrl.text.isNotEmpty
-                        ? IconButton(
-                            icon: Icon(Icons.close_rounded, size: 18, color: p.ink3),
-                            onPressed: () {
-                              _embyQueryCtrl.clear();
-                              _loadEmby();
-                            },
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: p.panel,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(color: p.line),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(color: p.line),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              FilterChip(
-                label: Text(
-                  widget.settings.embyAnimeOnly ? '仅动漫' : '全部',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: widget.settings.embyAnimeOnly ? p.ink : p.ink2,
-                  ),
-                ),
-                selected: widget.settings.embyAnimeOnly,
-                showCheckmark: false,
-                selectedColor: p.accent.withValues(alpha: p.isDark ? 0.34 : 0.16),
-                backgroundColor: p.panel,
-                side: BorderSide(
-                  color: widget.settings.embyAnimeOnly ? p.accentLight : p.line,
-                ),
-                onSelected: (v) async {
-                  await widget.settings.setEmbyAnimeOnly(v);
-                  _loadEmby();
-                },
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: GridView.builder(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 114),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 12,
-              childAspectRatio: 0.72,
-            ),
-            itemCount: _embyItems.length,
-            itemBuilder: (_, i) {
-              final item = _embyItems[i];
-              final poster = item.hasPrimaryImage
-                  ? EmbyService.imageUrl(widget.settings.embyServerUrl, item.id)
-                  : '';
-              return BounceTap(
-                enabled: widget.settings.springMotion,
-                onTap: () => _openEmbyItem(item, p),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: p.panel,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: p.line),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (poster.isNotEmpty)
-                        Image.network(
-                          poster,
-                          width: double.infinity,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Container(
-                            color: p.panelElevated,
-                            child: Icon(Icons.movie_outlined, color: p.ink3),
-                          ),
-                        )
-                      else
-                        Container(
-                          color: p.panelElevated,
-                          child: Center(child: Icon(Icons.movie_outlined, color: p.ink3, size: 32)),
-                        ),
-                      Positioned.fill(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              stops: const [0.45, 1.0],
-                              colors: [
-                                Colors.transparent,
-                                Colors.black.withValues(alpha: 0.88),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        left: 10,
-                        right: 10,
-                        bottom: 10,
-                        child: MediaLogoTitle(
-                          tmdbApiKey: widget.settings.tmdbApiKey,
-                          title: item.name,
-                          preferMovie: !item.isSeries,
-                          maxHeight: 40,
-                          maxWidth: 140,
-                          alignment: Alignment.bottomLeft,
+                        const SizedBox(height: 8),
+                        Text(
+                          heroOverview,
                           maxLines: 2,
-                          fallbackStyle: const TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                            height: 1.25,
-                            shadows: [Shadow(color: Colors.black87, blurRadius: 6)],
-                          ),
+                          textAlign: TextAlign.center,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.45),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  void _showCustomSourceDialog(IrPalette p) {
-    final ctrl = TextEditingController(text: widget.settings.customSourceUrl);
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: p.bg2,
-        title: Text('配置在线源 API', style: TextStyle(color: p.ink, fontSize: 18, fontWeight: FontWeight.w700)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '支持标准 CMS VOD API（?ac=detail&wd=...）或自定义 { "items": [...] } JSON 接口。',
-              style: TextStyle(color: p.ink3, fontSize: 12.5, height: 1.5),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctrl,
-              style: TextStyle(color: p.ink, fontSize: 13.5),
-              decoration: const InputDecoration(
-                hintText: 'https://your-api.example.com/api.php/provide/vod/',
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text('取消', style: TextStyle(color: p.ink2)),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: p.accent, foregroundColor: Colors.white),
-            onPressed: () async {
-              await widget.settings.setCustomSourceUrl(ctrl.text);
-              if (ctx.mounted) Navigator.of(ctx).pop();
-              if (mounted) setState(() => _customError = null);
-            },
-            child: const Text('保存'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _runCustomSearch() async {
-    final raw = _customQueryCtrl.text.trim();
-    if (raw.isEmpty && !widget.settings.hasCustomSource) {
-      setState(() => _customError = '请粘贴 .m3u8/.mp4 直链，或先配置自定义 JSON/CMS 源地址');
-      return;
-    }
-
-    if (CustomSourceService.isDirectStreamUrl(raw)) {
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => PlayerPage(
-            itemId: 'direct_${raw.hashCode}',
-            title: raw.split('/').last.split('?').first,
-            streamUrl: raw,
-            settings: widget.settings,
-          ),
-        ),
-      );
-      return;
-    }
-
-    setState(() {
-      _customLoading = true;
-      _customError = null;
-    });
-    try {
-      final list = await CustomSourceService.search(
-        apiUrl: widget.settings.customSourceUrl,
-        keyword: raw,
-      );
-      if (!mounted) return;
-      setState(() {
-        _customItems = list;
-        if (list.isEmpty) _customError = '未搜索到匹配片源';
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _customError = e.toString().replaceFirst('Exception: ', ''));
-    } finally {
-      if (mounted) setState(() => _customLoading = false);
-    }
-  }
-
-  void _openCustomItem(CustomMediaItem item, IrPalette p) {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: p.bg2,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
-      ),
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.56,
-        maxChildSize: 0.88,
-        builder: (ctx, scrollCtrl) => Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 10),
-              child: MediaLogoTitle(
-                tmdbApiKey: widget.settings.tmdbApiKey,
-                title: item.title,
-                maxHeight: 42,
-                maxWidth: 230,
-                maxLines: 1,
-                fallbackStyle: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: p.ink),
-              ),
-            ),
-            Divider(height: 1, color: p.line),
-            Expanded(
-              child: ListView.separated(
-                controller: scrollCtrl,
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-                itemCount: item.episodes.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 8),
-                itemBuilder: (_, i) {
-                  final ep = item.episodes[i];
-                  return ListTile(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      side: BorderSide(color: p.line),
+                      ],
                     ),
-                    tileColor: p.panel,
-                    leading: Icon(Icons.play_circle_filled_rounded, color: p.accentLight),
-                    title: Text(ep.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.ink, fontSize: 14.5)),
-                    onTap: () {
-                      Navigator.of(ctx).pop();
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => PlayerPage(
-                            itemId: 'custom_${ep.url.hashCode}',
-                            title: '${item.title} · ${ep.name}',
-                            seriesName: item.title,
-                            episodeNumber: ep.index,
-                            streamUrl: ep.url,
-                            settings: widget.settings,
-                          ),
-                        ),
-                      );
-                    },
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCustomSourceView(IrPalette p) {
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-          child: Column(
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _customQueryCtrl,
-                      style: TextStyle(color: p.ink, fontSize: 13.5),
-                      onSubmitted: (_) => _runCustomSearch(),
-                      decoration: InputDecoration(
-                        hintText: '搜索片名，或直接粘贴 .m3u8/.mp4 直链',
-                        filled: true,
-                        fillColor: p.panel,
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide(color: p.line),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          borderSide: BorderSide(color: p.line),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: p.accent,
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                    ),
-                    onPressed: _customLoading ? null : _runCustomSearch,
-                    child: Text(_customLoading ? '…' : '播放/搜'),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      widget.settings.hasCustomSource
-                          ? '当前源：${widget.settings.customSourceUrl}'
-                          : '未配置 JSON/CMS 源（仍可直接粘贴 .m3u8/.mp4 直链播放）',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: p.ink3),
-                    ),
-                  ),
-                  TextButton.icon(
-                    onPressed: () => _showCustomSourceDialog(p),
-                    icon: Icon(Icons.tune_rounded, size: 15, color: p.accentLight),
-                    label: Text('配置源', style: TextStyle(fontSize: 12, color: p.accentLight)),
-                  ),
-                ],
-              ),
-            ],
+            ),
           ),
         ),
-        if (_customLoading)
-          Expanded(child: Center(child: CircularProgressIndicator(color: p.accentLight)))
-        else if (_customItems.isEmpty)
-          Expanded(
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(28),
-                child: Text(
-                  _customError ?? '在上方输入关键词搜索你配置的 JSON/CMS 在线源，或直接粘贴 .m3u8/.mp4 直链在线观看。',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: p.ink3, fontSize: 13.5, height: 1.55),
-                ),
-              ),
+        // 1. Bangumi 周历（每周单独一个集合，封面随机抽取当日新番）
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 8),
+            child: Row(
+              children: [
+                const Text('Bangumi 周历', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+                const Spacer(),
+                Text(_bgmLoading ? '加载中…' : '共 7 天', style: const TextStyle(color: Colors.white54, fontSize: 12.5)),
+              ],
             ),
-          )
-        else
-          Expanded(
-            child: GridView.builder(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 114),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 12,
-                childAspectRatio: 0.72,
-              ),
-              itemCount: _customItems.length,
+          ),
+        ),
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: 126,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              itemCount: _days.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 12),
               itemBuilder: (_, i) {
-                final item = _customItems[i];
+                final d = _days[i];
+                final cover = _weekdayCoverCache[d.weekdayId] ?? '';
+                final isToday = d.weekdayId == DateTime.now().weekday;
                 return BounceTap(
-                  enabled: widget.settings.springMotion,
-                  onTap: () => _openCustomItem(item, p),
+                  enabled: s.springMotion,
+                  onTap: () => _openWeekdayPage(d),
                   child: Container(
+                    width: 104,
                     decoration: BoxDecoration(
-                      color: p.panel,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: p.line),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: isToday ? const Color(0xFF6B5BFF) : Colors.white.withValues(alpha: 0.14),
+                        width: isToday ? 1.5 : 1,
+                      ),
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        if (item.cover.isNotEmpty)
-                          Image.network(
-                            item.cover,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => Container(color: p.panelElevated),
-                          )
+                        if (cover.isNotEmpty)
+                          Image.network(cover, fit: BoxFit.cover)
                         else
-                          Container(
-                            color: p.panelElevated,
-                            child: Center(child: Icon(Icons.play_circle_outline_rounded, color: p.ink3, size: 32)),
-                          ),
-                        Positioned.fill(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                stops: const [0.45, 1.0],
-                                colors: [
-                                  Colors.transparent,
-                                  Colors.black.withValues(alpha: 0.88),
-                                ],
-                              ),
+                          Container(color: const Color(0xFF181B2A)),
+                        const DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [Colors.transparent, Color(0xD9000000)],
                             ),
                           ),
                         ),
                         Positioned(
                           left: 10,
-                          right: 10,
+                          right: 8,
                           bottom: 10,
-                          child: MediaLogoTitle(
-                            tmdbApiKey: widget.settings.tmdbApiKey,
-                            title: item.title,
-                            maxHeight: 40,
-                            maxWidth: 140,
-                            alignment: Alignment.bottomLeft,
-                            maxLines: 2,
-                            fallbackStyle: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                              height: 1.25,
-                              shadows: [Shadow(color: Colors.black87, blurRadius: 6)],
-                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                isToday ? '今天 · ${d.label.replaceFirst('星期', '周')}' : d.label,
+                                style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w800),
+                              ),
+                              Text('${d.items.length} 部新番', style: const TextStyle(color: Colors.white70, fontSize: 10.5)),
+                            ],
                           ),
                         ),
                       ],
@@ -1492,7 +559,852 @@ class _AnimePageState extends State<AnimePage> {
               },
             ),
           ),
+        ),
+        // 2. 继续播放（读取 Emby 服务器 Resume）
+        if (_resumeItems.isNotEmpty) ...[
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(18, 22, 18, 10),
+              child: Text('继续播放', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: SizedBox(
+              height: 158,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                itemCount: _resumeItems.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                itemBuilder: (_, i) {
+                  final item = _resumeItems[i];
+                  final img = EmbyService.imageUrl(s.embyServerUrl, item.id);
+                  return GestureDetector(
+                    onTap: () {
+                      final url = EmbyService.streamUrl(
+                        serverUrl: s.embyServerUrl,
+                        apiKey: s.embyApiKey,
+                        itemId: item.id,
+                      );
+                      final backdrop = item.hasBackdrop
+                          ? EmbyService.backdropImageUrl(s.embyServerUrl, item.id)
+                          : img;
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => PlayerPage(
+                            itemId: item.id,
+                            title: item.episodeCode.isNotEmpty ? '${item.episodeCode} · ${item.name}' : item.name,
+                            seriesName: item.displayTitle,
+                            episodeNumber: item.indexNumber > 0 ? item.indexNumber : null,
+                            streamUrl: url,
+                            backdropUrl: backdrop,
+                            specBadges: item.primarySource?.specBadges ?? const [],
+                            settings: s,
+                          ),
+                        ),
+                      );
+                    },
+                    child: SizedBox(
+                      width: 210,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: AspectRatio(
+                              aspectRatio: 16 / 9,
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  Image.network(img, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(color: const Color(0xFF181B2A))),
+                                  Positioned(
+                                    left: 0,
+                                    right: 0,
+                                    bottom: 0,
+                                    child: LinearProgressIndicator(
+                                      value: item.progressFraction,
+                                      minHeight: 3,
+                                      backgroundColor: Colors.white24,
+                                      valueColor: const AlwaysStoppedAnimation(Color(0xFF6B5BFF)),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(item.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700)),
+                          Text(item.episodeCode.isNotEmpty ? '${item.episodeCode} · ${item.name}' : item.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white54, fontSize: 11.5)),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
+        // 3. 服务器合集分布（读取 Emby Views）
+        if (_views.isNotEmpty) ...[
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(18, 22, 18, 10),
+              child: Text('服务器合集', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(18, 0, 18, 120),
+            sliver: SliverGrid(
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                mainAxisSpacing: 12,
+                crossAxisSpacing: 12,
+                childAspectRatio: 1.55,
+              ),
+              delegate: SliverChildBuilderDelegate(
+                (_, i) {
+                  final v = _views[i];
+                  return GestureDetector(
+                    onTap: () => _openViewCollection(v),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (v.hasPrimaryImage)
+                            Image.network(
+                              EmbyService.imageUrl(s.embyServerUrl, v.id),
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => Container(color: const Color(0xFF1A2033)),
+                            )
+                          else
+                            Container(
+                              decoration: const BoxDecoration(
+                                gradient: LinearGradient(colors: [Color(0xFF1D243B), Color(0xFF111420)]),
+                              ),
+                            ),
+                          Container(color: Colors.black.withValues(alpha: 0.36)),
+                          Center(
+                            child: Text(v.name, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800)),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+                childCount: _views.length,
+              ),
+            ),
+          ),
+        ] else
+          const SliverToBoxAdapter(child: SizedBox(height: 120)),
       ],
+    );
+  }
+
+  /* ================= 图 2：收藏 ================= */
+  Widget _buildFavoritesTab() {
+    final s = widget.settings;
+    final list = _favorites.isNotEmpty ? _favorites : _embyItems;
+    return SafeArea(
+      bottom: false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
+            child: Row(
+              children: [
+                _CircleBlurBtn(icon: Icons.arrow_back_ios_new_rounded, onTap: () => Navigator.of(context).pop()),
+                const SizedBox(width: 12),
+                Text(_favorites.isNotEmpty ? '收藏' : '全部片库', style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _embyLoading
+                ? const Center(child: CircularProgressIndicator(color: Color(0xFFA394FF)))
+                : list.isEmpty
+                    ? Center(
+                        child: Text(
+                          s.hasEmbyConfig ? '暂无收藏内容' : '请先在「服务器」页连接 Emby',
+                          style: const TextStyle(color: Colors.white54),
+                        ),
+                      )
+                    : GridView.builder(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 114),
+                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          mainAxisSpacing: 14,
+                          crossAxisSpacing: 10,
+                          childAspectRatio: 0.62,
+                        ),
+                        itemCount: list.length,
+                        itemBuilder: (_, i) {
+                          final item = list[i];
+                          return GestureDetector(
+                            onTap: () => _openDetail(item),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        Image.network(
+                                          EmbyService.imageUrl(s.embyServerUrl, item.id),
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, __, ___) => Container(color: const Color(0xFF181B2A)),
+                                        ),
+                                        if (item.communityRating > 0)
+                                          Positioned(
+                                            top: 6,
+                                            left: 6,
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: Colors.black.withValues(alpha: 0.7),
+                                                borderRadius: BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                item.communityRating.toStringAsFixed(1),
+                                                style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                Text(item.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
+                                if (item.productionYear > 0)
+                                  Text('${item.productionYear}', style: const TextStyle(color: Colors.white54, fontSize: 10.5)),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /* ================= 图 3：服务器 ================= */
+  Widget _buildServersTab() {
+    final s = widget.settings;
+    return SafeArea(
+      bottom: false,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 114),
+        children: [
+          Row(
+            children: [
+              _CircleBlurBtn(icon: Icons.arrow_back_ios_new_rounded, onTap: () => Navigator.of(context).pop()),
+              const SizedBox(width: 12),
+              const Text('服务器', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+              const Spacer(),
+              _CircleBlurBtn(icon: Icons.add_rounded, onTap: _showEmbyConnectDialog),
+            ],
+          ),
+          const SizedBox(height: 20),
+          if (s.hasEmbyConfig)
+            GestureDetector(
+              onTap: _showEmbyConnectDialog,
+              child: Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(18),
+                  gradient: const LinearGradient(colors: [Color(0xFF1F2B24), Color(0xFF151924)]),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.dns_rounded, color: Color(0xFF4ADE80), size: 22),
+                        const SizedBox(width: 8),
+                        const Text('Emby', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800)),
+                        const SizedBox(width: 6),
+                        Container(width: 7, height: 7, decoration: const BoxDecoration(color: Color(0xFF4ADE80), shape: BoxShape.circle)),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      _pingMs >= 0 ? '$_pingMs ms' : '待检测',
+                      style: const TextStyle(color: Color(0xFFFACC15), fontSize: 13, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(s.embyServerUrl, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                    const SizedBox(height: 8),
+                    Text('${_embyItems.length} 部剧集/电影 · ${_views.length} 个合集', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                  ],
+                ),
+              ),
+            )
+          else
+            GestureDetector(
+              onTap: _showEmbyConnectDialog,
+              child: Container(
+                padding: const EdgeInsets.all(24),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF151926),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                ),
+                child: const Column(
+                  children: [
+                    Icon(Icons.add_circle_outline_rounded, color: Color(0xFFA394FF), size: 38),
+                    SizedBox(height: 10),
+                    Text('添加 Emby 服务器', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700)),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /* ================= 图 4：我的 / 播放器设置整合 ================= */
+  Widget _buildProfileSettingsTab() {
+    final s = widget.settings;
+    return SafeArea(
+      bottom: false,
+      child: ListenableBuilder(
+        listenable: s,
+        builder: (_, __) => ListView(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 114),
+          children: [
+            Row(
+              children: [
+                _CircleBlurBtn(icon: Icons.arrow_back_ios_new_rounded, onTap: () => Navigator.of(context).pop()),
+                const SizedBox(width: 12),
+                const Text('我的', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0xFF151926),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+              ),
+              child: const Row(
+                children: [
+                  CircleAvatar(radius: 26, backgroundColor: Color(0xFF282E4A), child: Icon(Icons.person_rounded, color: Colors.white)),
+                  SizedBox(width: 14),
+                  Text('IRinsho', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+            const Padding(
+              padding: EdgeInsets.only(left: 6, bottom: 8),
+              child: Text('播放设置', style: TextStyle(color: Colors.white54, fontSize: 12.5)),
+            ),
+            _SettingGroupCard(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.auto_awesome_rounded, color: Color(0xFF60A5FA)),
+                  title: const Text('超分画质档位', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                  subtitle: Text('当前：${s.animeSrLabel}（基础 / 性能 / 质量）', style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                  trailing: SegmentedButton<int>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(value: 0, label: Text('基础', style: TextStyle(fontSize: 11))),
+                      ButtonSegment(value: 1, label: Text('性能', style: TextStyle(fontSize: 11))),
+                      ButtonSegment(value: 2, label: Text('质量', style: TextStyle(fontSize: 11))),
+                    ],
+                    selected: {s.animeSrTier},
+                    onSelectionChanged: (v) => s.setAnimeSrTier(v.first),
+                  ),
+                ),
+                const Divider(height: 1, color: Colors.white12),
+                SwitchListTile(
+                  title: const Text('默认开启弹幕', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                  value: s.danmakuEnabled,
+                  onChanged: s.setDanmakuEnabled,
+                ),
+                const Divider(height: 1, color: Colors.white12),
+                SwitchListTile(
+                  title: const Text('Emby 仅检索动漫', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                  value: s.embyAnimeOnly,
+                  onChanged: (v) async {
+                    await s.setEmbyAnimeOnly(v);
+                    _loadEmbyAll();
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            const Padding(
+              padding: EdgeInsets.only(left: 6, bottom: 8),
+              child: Text('服务与数据', style: TextStyle(color: Colors.white54, fontSize: 12.5)),
+            ),
+            _SettingGroupCard(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.image_search_rounded, color: Color(0xFF60A5FA)),
+                  title: const Text('TMDB API Key', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                  subtitle: Text(s.hasTmdbKey ? '已配置' : '未配置（用于获取视频 Logo）', style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                  onTap: () => _editSingleValue('TMDB API Key', s.tmdbApiKey, (v) async {
+                    TmdbService.clearMemoryCache();
+                    await s.setTmdbApiKey(v);
+                  }),
+                ),
+                const Divider(height: 1, color: Colors.white12),
+                ListTile(
+                  leading: const Icon(Icons.cloud_queue_rounded, color: Color(0xFF60A5FA)),
+                  title: const Text('自定义在线源 API', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                  subtitle: Text(s.hasCustomSource ? s.customSourceUrl : '未配置', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                  onTap: () => _editSingleValue('自定义在线源 API', s.customSourceUrl, s.setCustomSourceUrl),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _editSingleValue(String title, String initial, Future<void> Function(String) onSave) {
+    final ctrl = TextEditingController(text: initial);
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF141826),
+        title: Text(title, style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700)),
+        content: TextField(controller: ctrl, style: const TextStyle(color: Colors.white, fontSize: 13.5)),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('取消')),
+          FilledButton(
+            onPressed: () async {
+              await onSave(ctrl.text);
+              if (ctx.mounted) Navigator.of(ctx).pop();
+            },
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/* ---------------- 独立 4 栏液态玻璃 Dock ---------------- */
+class _AnimeDock extends StatelessWidget {
+  final int currentIndex;
+  final ValueChanged<int> onChanged;
+
+  const _AnimeDock({required this.currentIndex, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    const items = [
+      (Icons.explore_outlined, Icons.explore_rounded, '首页'),
+      (Icons.collections_bookmark_outlined, Icons.collections_bookmark_rounded, '收藏'),
+      (Icons.dns_outlined, Icons.dns_rounded, '服务器'),
+      (Icons.person_outline_rounded, Icons.person_rounded, '我的'),
+    ];
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(999),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+        child: Container(
+          height: 58,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          decoration: BoxDecoration(
+            color: const Color(0xB8181B2A),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+          ),
+          child: Row(
+            children: List.generate(items.length, (i) {
+              final active = i == currentIndex;
+              final (idleIcon, activeIcon, _) = items[i];
+              return Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => onChanged(i),
+                  child: Container(
+                    margin: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
+                    decoration: BoxDecoration(
+                      color: active ? Colors.white.withValues(alpha: 0.14) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Icon(
+                      active ? activeIcon : idleIcon,
+                      color: active ? const Color(0xFF3B82F6) : Colors.white70,
+                      size: 24,
+                    ),
+                  ),
+                ),
+              );
+            }),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CircleBlurBtn extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback onTap;
+
+  const _CircleBlurBtn({required this.icon, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: ClipOval(
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          child: Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.36),
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+            ),
+            child: Icon(icon, color: Colors.white, size: 18),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingGroupCard extends StatelessWidget {
+  final List<Widget> children;
+
+  const _SettingGroupCard({required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF151926),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(children: children),
+    );
+  }
+}
+
+/* ---------------- 对应星期新番播出页面 ---------------- */
+class _BangumiWeekdayPage extends StatefulWidget {
+  final BangumiDay day;
+  final Map<int, int> watched;
+  final AppSettings settings;
+  final Future<void> Function(int id, int ep) onUpdateWatched;
+
+  const _BangumiWeekdayPage({
+    required this.day,
+    required this.watched,
+    required this.settings,
+    required this.onUpdateWatched,
+  });
+
+  @override
+  State<_BangumiWeekdayPage> createState() => _BangumiWeekdayPageState();
+}
+
+class _BangumiWeekdayPageState extends State<_BangumiWeekdayPage> {
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF0A0C14),
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        title: Text('${widget.day.label} · 新番播出', style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+      ),
+      body: GridView.builder(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          mainAxisSpacing: 14,
+          crossAxisSpacing: 12,
+          childAspectRatio: 0.66,
+        ),
+        itemCount: widget.day.items.length,
+        itemBuilder: (_, i) {
+          final a = widget.day.items[i];
+          final ep = widget.watched[a.id] ?? 0;
+          return Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (a.imageUrl.isNotEmpty) Image.network(a.imageUrl, fit: BoxFit.cover),
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: [0.4, 1.0],
+                      colors: [Colors.transparent, Color(0xE0000000)],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: 8,
+                  left: 8,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.68), borderRadius: BorderRadius.circular(999)),
+                    child: Text(
+                      a.airDate.isNotEmpty ? '更新：${a.airDate}' : widget.day.label,
+                      style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 10,
+                  right: 10,
+                  bottom: 10,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      MediaLogoTitle(
+                        tmdbApiKey: widget.settings.tmdbApiKey,
+                        title: a.displayName,
+                        altTitle: a.name,
+                        maxHeight: 34,
+                        maxWidth: 140,
+                        fallbackStyle: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Text(ep > 0 ? '看到第 $ep 集' : '未看', style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                          const Spacer(),
+                          GestureDetector(
+                            onTap: () async {
+                              await widget.onUpdateWatched(a.id, ep + 1);
+                              setState(() {});
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(color: const Color(0xFF6B5BFF), borderRadius: BorderRadius.circular(999)),
+                              child: const Text('+1 集', style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/* ---------------- 服务器分类合集浏览页 ---------------- */
+class _EmbyCollectionPage extends StatelessWidget {
+  final EmbyView view;
+  final AppSettings settings;
+  final ValueChanged<EmbyMediaItem> onSelect;
+
+  const _EmbyCollectionPage({
+    required this.view,
+    required this.settings,
+    required this.onSelect,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF0A0C14),
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        title: Text(view.name, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+      ),
+      body: FutureBuilder<List<EmbyMediaItem>>(
+        future: EmbyService.fetchLibrary(
+          serverUrl: settings.embyServerUrl,
+          apiKey: settings.embyApiKey,
+          userId: settings.embyUserId,
+          animeOnly: false,
+          parentId: view.id,
+        ),
+        builder: (_, snap) {
+          if (snap.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator(color: Color(0xFFA394FF)));
+          }
+          final items = snap.data ?? const [];
+          return GridView.builder(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              mainAxisSpacing: 14,
+              crossAxisSpacing: 10,
+              childAspectRatio: 0.62,
+            ),
+            itemCount: items.length,
+            itemBuilder: (_, i) {
+              final item = items[i];
+              return GestureDetector(
+                onTap: () => onSelect(item),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: Image.network(
+                          EmbyService.imageUrl(settings.embyServerUrl, item.id),
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => Container(color: const Color(0xFF181B2A)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(item.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
+/* ---------------- 统一搜索弹层（Emby / Bangumi / 直链） ---------------- */
+class _UnifiedSearchSheet extends StatefulWidget {
+  final AppSettings settings;
+  final ValueChanged<EmbyMediaItem> onSelectEmby;
+
+  const _UnifiedSearchSheet({required this.settings, required this.onSelectEmby});
+
+  @override
+  State<_UnifiedSearchSheet> createState() => _UnifiedSearchSheetState();
+}
+
+class _UnifiedSearchSheetState extends State<_UnifiedSearchSheet> {
+  final _ctrl = TextEditingController();
+  List<EmbyMediaItem> _embyHits = const [];
+  List<BangumiAnime> _bgmHits = const [];
+  bool _busy = false;
+
+  Future<void> _search() async {
+    final q = _ctrl.text.trim();
+    if (q.isEmpty) return;
+
+    if (CustomSourceService.isDirectStreamUrl(q)) {
+      Navigator.of(context).pop();
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => PlayerPage(
+            itemId: 'direct_${q.hashCode}',
+            title: q.split('/').last.split('?').first,
+            streamUrl: q,
+            settings: widget.settings,
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _busy = true);
+    try {
+      final results = await Future.wait([
+        widget.settings.hasEmbyConfig
+            ? EmbyService.fetchLibrary(
+                serverUrl: widget.settings.embyServerUrl,
+                apiKey: widget.settings.embyApiKey,
+                userId: widget.settings.embyUserId,
+                animeOnly: widget.settings.embyAnimeOnly,
+                searchTerm: q,
+              )
+            : Future.value(const <EmbyMediaItem>[]),
+        BangumiService.searchSubjects(q),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _embyHits = results[0] as List<EmbyMediaItem>;
+        _bgmHits = results[1] as List<BangumiAnime>;
+      });
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+        child: Container(
+          constraints: const BoxConstraints(maxHeight: 520),
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+          decoration: const BoxDecoration(
+            color: Color(0xFF121521),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _ctrl,
+                      autofocus: true,
+                      style: const TextStyle(color: Colors.white),
+                      onSubmitted: (_) => _search(),
+                      decoration: const InputDecoration(hintText: '搜索番剧、Emby 片库，或粘贴 .m3u8 直链'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(onPressed: _busy ? null : _search, child: Text(_busy ? '…' : '搜索')),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final item in _embyHits)
+                      ListTile(
+                        leading: const Icon(Icons.play_circle_filled_rounded, color: Color(0xFF4ADE80)),
+                        title: Text(item.displayTitle, style: const TextStyle(color: Colors.white)),
+                        subtitle: const Text('Emby 在线可播', style: TextStyle(color: Colors.white54, fontSize: 11.5)),
+                        onTap: () => widget.onSelectEmby(item),
+                      ),
+                    for (final a in _bgmHits)
+                      ListTile(
+                        leading: const Icon(Icons.tv_rounded, color: Color(0xFFA394FF)),
+                        title: Text(a.displayName, style: const TextStyle(color: Colors.white)),
+                        subtitle: Text('Bangumi · ${a.airDate}', style: const TextStyle(color: Colors.white54, fontSize: 11.5)),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

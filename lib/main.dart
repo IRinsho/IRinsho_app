@@ -187,7 +187,17 @@ class _ArchiveShellState extends State<ArchiveShell> {
             currentIndex: _tab,
             blurSigma: widget.settings.glassBlur,
             springMotion: widget.settings.springMotion,
-            onChanged: (i) => setState(() => _tab = i),
+            onChanged: (i) {
+              if (i == 2) {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => AnimePage(settings: widget.settings),
+                  ),
+                );
+                return;
+              }
+              setState(() => _tab = i);
+            },
           ),
         ),
       ),

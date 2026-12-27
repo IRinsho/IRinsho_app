@@ -60,9 +60,16 @@ class UpdateService {
     try {
       final res = await http.get(
         uri,
-        headers: const {'Accept': 'application/vnd.github+json'},
+        headers: const {
+          'Accept': 'application/vnd.github+json',
+          'User-Agent': 'IRinshoApp/${AppMeta.version} (Android)',
+          'X-GitHub-Api-Version': '2022-11-28',
+        },
       ).timeout(const Duration(seconds: 12));
 
+      if (res.statusCode == 403 || res.statusCode == 429) {
+        throw Exception('GitHub API 暂时限流（HTTP ${res.statusCode}），请稍后再试');
+      }
       if (res.statusCode == 404) {
         throw Exception('仓库还没有发布任何正式 Release');
       }
