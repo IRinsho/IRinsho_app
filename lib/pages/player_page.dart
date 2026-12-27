@@ -183,6 +183,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       await platform.setProperty('volume-max', '150');
       await platform.setProperty('alang', 'jpn,ja,chi,zho,zh,eng,en');
       await platform.setProperty('ao', 'audiotrack,opensles');
+      // 增强 HTTP 流媒体断线自动重连，降低播放中瞬时 ffurl_read 报错概率
+      await platform.setProperty('demuxer-lavf-o', 'reconnect=1,reconnect_streamed=1,reconnect_delay_max=5');
     } catch (_) {}
   }
 
@@ -406,10 +408,28 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       if (mounted && _gestureMode != _GestureMode.volume) _volume = v.clamp(0, 100);
     });
     _player.stream.error.listen((err) {
-      if (mounted && err.isNotEmpty) setState(() => _error = err);
+      if (!mounted || err.isEmpty) return;
+      final lower = err.toLowerCase();
+      // 过滤播放中常见的瞬时网络/读取/字幕抖动警告（如 ffurl_read returned 0xdfb9b0bb），避免遮挡画面
+      final isTransient = lower.contains('ffurl_read') ||
+          lower.contains('0xdfb9b0bb') ||
+          lower.contains('reconnect') ||
+          lower.contains('avformat') ||
+          lower.contains('tcp') ||
+          lower.contains('tls') ||
+          lower.contains('eof') ||
+          lower.contains('timeout') ||
+          lower.contains('sub');
+      if (isTransient || _hasFirstFrame) {
+        return;
+      }
+      setState(() => _error = err);
     });
     _posSub = _player.stream.position.listen((pos) {
       if (!mounted) return;
+      if (_error != null && pos > Duration.zero) {
+        _error = null;
+      }
       setState(() => _position = pos);
       if (!_hasFirstFrame && pos > Duration.zero) {
         _hasFirstFrame = true;
@@ -1228,31 +1248,61 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                 ),
               ),
             ),
-            // 手势液态玻璃 HUD 浮层
+            // 手势液态玻璃 HUD 浮层（倍速提示放在左上角避免遮挡画面中央）
             if (_hudBadgeText != null)
-              Center(
-                child: IgnorePointer(
-                  child: LiquidGlassBox(
-                    borderRadius: BorderRadius.circular(999),
-                    blur: 22,
-                    tint: const Color(0x88121626),
-                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (_hudBadgeIcon != null) ...[
-                          Icon(_hudBadgeIcon, color: Colors.white, size: 19),
-                          const SizedBox(width: 8),
-                        ],
-                        Text(
-                          _hudBadgeText!,
-                          style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700),
+              (_savedRateBeforeHold != null || _hudBadgeText!.startsWith('倍速播放'))
+                  ? SafeArea(
+                      child: Align(
+                        alignment: Alignment.topLeft,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 14, 0, 0),
+                          child: IgnorePointer(
+                            child: LiquidGlassBox(
+                              borderRadius: BorderRadius.circular(999),
+                              blur: 22,
+                              tint: const Color(0x99121626),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (_hudBadgeIcon != null) ...[
+                                    Icon(_hudBadgeIcon, color: Colors.white, size: 17),
+                                    const SizedBox(width: 6),
+                                  ],
+                                  Text(
+                                    _hudBadgeText!,
+                                    style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                         ),
-                      ],
+                      ),
+                    )
+                  : Center(
+                      child: IgnorePointer(
+                        child: LiquidGlassBox(
+                          borderRadius: BorderRadius.circular(999),
+                          blur: 22,
+                          tint: const Color(0x88121626),
+                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_hudBadgeIcon != null) ...[
+                                Icon(_hudBadgeIcon, color: Colors.white, size: 19),
+                                const SizedBox(width: 8),
+                              ],
+                              Text(
+                                _hudBadgeText!,
+                                style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-              ),
             // 图 5：视频加载界面（呼吸动效 Logo + 集标题 + 细长流光进度条 + 平滑淡出）
             IgnorePointer(
               ignoring: !_initialLoading || _error != null,

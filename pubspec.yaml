@@ -1,7 +1,7 @@
 name: irinsho_app
 description: 琉璃映记（LumiArk）— 个人数字档案与 Emby/Bangumi 液态玻璃影音客户端
 publish_to: 'none'
-version: 0.4.9+16
+version: 0.4.10+17
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
