@@ -1,10 +1,12 @@
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../theme/ir_theme.dart';
 
-class GlassDock extends StatelessWidget {
+class GlassDock extends StatefulWidget {
   final int currentIndex;
   final ValueChanged<int> onChanged;
   final double blurSigma;
@@ -21,192 +23,382 @@ class GlassDock extends StatelessWidget {
   static const _items = [
     (Icons.home_rounded, '首页'),
     (Icons.article_rounded, '笔记'),
+    (Icons.live_tv_rounded, '番剧'),
     (Icons.photo_library_rounded, '相册'),
     (Icons.timeline_rounded, '图谱'),
     (Icons.person_rounded, '我的'),
   ];
 
   @override
+  State<GlassDock> createState() => _GlassDockState();
+}
+
+class _GlassDockState extends State<GlassDock> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  double _fromPos = 0;
+  double _toPos = 0;
+  double? _dragPos;
+  bool _pointerDown = false;
+  bool _dragging = false;
+  double _downX = 0;
+  int? _lastHapticIndex;
+
+  double get _currentPos {
+    if (_dragPos != null) return _dragPos!;
+    return lerpDouble(_fromPos, _toPos, _ctrl.value) ?? widget.currentIndex.toDouble();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _fromPos = widget.currentIndex.toDouble();
+    _toPos = widget.currentIndex.toDouble();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 380),
+      value: 1.0,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant GlassDock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_dragging && oldWidget.currentIndex != widget.currentIndex) {
+      _animateTo(widget.currentIndex.toDouble());
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _animateTo(double target) {
+    _fromPos = _currentPos;
+    _toPos = target;
+    _ctrl.duration = Duration(milliseconds: widget.springMotion ? 420 : 120);
+    _ctrl.forward(from: 0);
+  }
+
+  double _localXToPos(double localX, double width) {
+    const pad = 6.0;
+    final usable = math.max(1.0, width - pad * 2);
+    final slotW = usable / GlassDock._items.length;
+    final raw = ((localX - pad) / slotW) - 0.5;
+    return raw.clamp(0.0, (GlassDock._items.length - 1).toDouble());
+  }
+
+  void _handlePointerDown(PointerDownEvent e, double width) {
+    _pointerDown = true;
+    _dragging = false;
+    _downX = e.localPosition.dx;
+    _lastHapticIndex = _localXToPos(e.localPosition.dx, width).round();
+  }
+
+  void _handlePointerMove(PointerMoveEvent e, double width) {
+    if (!_pointerDown) return;
+    final dx = (e.localPosition.dx - _downX).abs();
+    if (!_dragging && dx < 6.0) return;
+
+    final pos = _localXToPos(e.localPosition.dx, width);
+    final nearest = pos.round();
+    if (_lastHapticIndex != nearest) {
+      _lastHapticIndex = nearest;
+      HapticFeedback.selectionClick();
+    }
+    setState(() {
+      _dragging = true;
+      _dragPos = pos;
+    });
+  }
+
+  void _handlePointerEnd(double localX, double width) {
+    if (!_pointerDown) return;
+    _pointerDown = false;
+
+    final pos = _localXToPos(localX, width);
+    final target = pos.round().clamp(0, GlassDock._items.length - 1);
+    final startPos = _dragging ? (_dragPos ?? _currentPos) : _currentPos;
+
+    setState(() {
+      _dragging = false;
+      _dragPos = null;
+      _fromPos = startPos;
+      _toPos = target.toDouble();
+    });
+    _ctrl.duration = Duration(milliseconds: widget.springMotion ? 420 : 120);
+    _ctrl.forward(from: 0);
+
+    if (target != widget.currentIndex) {
+      HapticFeedback.lightImpact();
+      widget.onChanged(target);
+    }
+  }
+
+  void _handlePointerCancel() {
+    if (!_pointerDown && !_dragging) return;
+    _pointerDown = false;
+    final startPos = _dragPos ?? _currentPos;
+    final target = widget.currentIndex.toDouble();
+    setState(() {
+      _dragging = false;
+      _dragPos = null;
+      _fromPos = startPos;
+      _toPos = target;
+    });
+    _ctrl.duration = Duration(milliseconds: widget.springMotion ? 360 : 120);
+    _ctrl.forward(from: 0);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final p = IrPalette.of(context);
-    final duration = Duration(milliseconds: springMotion ? 360 : 0);
-    final curve = springMotion ? const Cubic(0.21, 1.4, 0.42, 1.0) : Curves.linear;
+    final count = GlassDock._items.length;
 
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(999),
-        boxShadow: [
-          BoxShadow(
-            color: p.isDark ? const Color(0xB8000000) : const Color(0x1F18182E),
-            blurRadius: 32,
-            offset: const Offset(0, 12),
-          ),
-          if (p.isDark)
-            BoxShadow(
-              color: p.accent.withValues(alpha: 0.14),
-              blurRadius: 24,
-              spreadRadius: -4,
-            ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(999),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-          child: Container(
-            height: 62,
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            decoration: BoxDecoration(
-              color: p.glassFill,
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: p.glassBorder, width: 1),
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: p.isDark
-                    ? [
-                        Colors.white.withValues(alpha: 0.08),
-                        Colors.white.withValues(alpha: 0.01),
-                      ]
-                    : [
-                        Colors.white.withValues(alpha: 0.85),
-                        Colors.white.withValues(alpha: 0.48),
-                      ],
-              ),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: List.generate(_items.length, (i) {
-                final active = i == currentIndex;
-                final (icon, label) = _items[i];
-                return Expanded(
-                  flex: active ? 15 : 10,
-                  child: _DockItem(
-                    icon: icon,
-                    label: label,
-                    active: active,
-                    duration: duration,
-                    curve: curve,
-                    springMotion: springMotion,
-                    onTap: () => onChanged(i),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final dockWidth = constraints.maxWidth;
+        const pad = 6.0;
+        final innerW = math.max(1.0, dockWidth - pad * 2);
+        final slotW = innerW / count;
+
+        return AnimatedBuilder(
+          animation: _ctrl,
+          builder: (context, _) {
+            final curvedT = widget.springMotion
+                ? const Cubic(0.18, 1.38, 0.36, 1.0).transform(_ctrl.value)
+                : _ctrl.value;
+            final lensPos = _dragPos ?? (lerpDouble(_fromPos, _toPos, curvedT) ?? _toPos);
+            final lensNorm = count > 1 ? lensPos / (count - 1) : 0.5;
+            final pillStretch = _dragging && widget.springMotion ? 10.0 : 0.0;
+            final pillW = slotW + 6 + pillStretch;
+            final pillLeft = (pad + (lensPos + 0.5) * slotW - pillW / 2)
+                .clamp(pad - 2.0, dockWidth - pad - pillW + 2.0);
+            final specularIntensity = _dragging ? 1.0 : 0.42;
+
+            // 使用原始 Listener 避免子项 onTap 竞争导致无法拖动；
+            // 拖动过程中仅实时更新透镜与镜面高光，松手后再切换页面保证丝滑零掉帧。
+            return Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: (e) => _handlePointerDown(e, dockWidth),
+              onPointerMove: (e) => _handlePointerMove(e, dockWidth),
+              onPointerUp: (e) => _handlePointerEnd(e.localPosition.dx, dockWidth),
+              onPointerCancel: (_) => _handlePointerCancel(),
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(999),
+                  boxShadow: [
+                    BoxShadow(
+                      color: p.isDark ? const Color(0xC2000000) : const Color(0x2216162E),
+                      blurRadius: 34,
+                      offset: const Offset(0, 14),
+                    ),
+                    BoxShadow(
+                      color: p.accent.withValues(alpha: _dragging ? 0.26 : (p.isDark ? 0.14 : 0.08)),
+                      blurRadius: _dragging ? 32 : 24,
+                      spreadRadius: -3,
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(
+                      sigmaX: widget.blurSigma + (_dragging ? 4 : 0),
+                      sigmaY: widget.blurSigma + (_dragging ? 4 : 0),
+                    ),
+                    child: CustomPaint(
+                      foregroundPainter: _SpecularRimPainter(
+                        lensNorm: lensNorm,
+                        intensity: specularIntensity,
+                        isDark: p.isDark,
+                      ),
+                      child: Container(
+                        height: 64,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(999),
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: p.isDark
+                                ? [
+                                    Colors.white.withValues(alpha: 0.14),
+                                    const Color(0xA611111C),
+                                    p.accent.withValues(alpha: 0.12),
+                                  ]
+                                : [
+                                    Colors.white.withValues(alpha: 0.88),
+                                    const Color(0xDCF2F2FA),
+                                    Colors.white.withValues(alpha: 0.72),
+                                  ],
+                          ),
+                        ),
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            // 液态玻璃滑动透镜胶囊（无延迟跟随手指）
+                            Positioned(
+                              left: pillLeft,
+                              top: 6,
+                              bottom: 6,
+                              width: pillW,
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(999),
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: p.isDark
+                                        ? [
+                                            Colors.white.withValues(alpha: _dragging ? 0.30 : 0.18),
+                                            p.accent.withValues(alpha: _dragging ? 0.38 : 0.26),
+                                            Colors.white.withValues(alpha: _dragging ? 0.16 : 0.06),
+                                          ]
+                                        : [
+                                            Colors.white.withValues(alpha: 0.96),
+                                            p.accent.withValues(alpha: _dragging ? 0.22 : 0.12),
+                                            Colors.white.withValues(alpha: 0.85),
+                                          ],
+                                  ),
+                                  border: Border.all(
+                                    width: _dragging ? 1.3 : 0.95,
+                                    color: p.isDark
+                                        ? Colors.white.withValues(alpha: _dragging ? 0.56 : 0.26)
+                                        : Colors.white.withValues(alpha: 0.95),
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: p.accent.withValues(alpha: _dragging ? 0.44 : 0.24),
+                                      blurRadius: _dragging ? 20 : 12,
+                                      spreadRadius: -2,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            // 图标 + 中心放大透镜变形
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: pad),
+                              child: Row(
+                                children: List.generate(count, (i) {
+                                  final (icon, label) = GlassDock._items[i];
+                                  final dist = (i - lensPos).abs();
+                                  final focus = (1.0 - (dist / 1.25)).clamp(0.0, 1.0);
+                                  final eased = Curves.easeOutCubic.transform(focus);
+                                  final scale = 1.0 + eased * (_dragging ? 0.30 : 0.16);
+                                  final liftY = -eased * (_dragging ? 4.2 : 1.8);
+                                  final isNearest = i == lensPos.round();
+                                  final activeColor = p.isDark ? Colors.white : p.accent;
+                                  final idleColor = p.ink3;
+                                  final itemColor = Color.lerp(idleColor, activeColor, eased)!;
+
+                                  return Expanded(
+                                    child: Center(
+                                      child: Transform.translate(
+                                        offset: Offset(0, liftY),
+                                        child: Transform.scale(
+                                          scale: scale,
+                                          child: Column(
+                                            mainAxisAlignment: MainAxisAlignment.center,
+                                            children: [
+                                              Icon(icon, size: 20, color: itemColor),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                label,
+                                                maxLines: 1,
+                                                softWrap: false,
+                                                style: TextStyle(
+                                                  fontSize: 9.6,
+                                                  height: 1.0,
+                                                  fontWeight: isNearest ? FontWeight.w700 : FontWeight.w500,
+                                                  color: itemColor.withValues(alpha: 0.65 + eased * 0.35),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                );
-              }),
-            ),
-          ),
-        ),
-      ),
+                ),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }
 
-class _DockItem extends StatefulWidget {
-  final IconData icon;
-  final String label;
-  final bool active;
-  final Duration duration;
-  final Curve curve;
-  final bool springMotion;
-  final VoidCallback onTap;
+/* ---------------- 边缘镜面反射高光描边 ---------------- */
 
-  const _DockItem({
-    required this.icon,
-    required this.label,
-    required this.active,
-    required this.duration,
-    required this.curve,
-    required this.springMotion,
-    required this.onTap,
+class _SpecularRimPainter extends CustomPainter {
+  final double lensNorm;
+  final double intensity;
+  final bool isDark;
+
+  _SpecularRimPainter({
+    required this.lensNorm,
+    required this.intensity,
+    required this.isDark,
   });
 
   @override
-  State<_DockItem> createState() => _DockItemState();
-}
+  void paint(Canvas canvas, Size size) {
+    final rect = Rect.fromLTWH(0.6, 0.6, size.width - 1.2, size.height - 1.2);
+    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(size.height / 2));
 
-class _DockItemState extends State<_DockItem> {
-  bool _down = false;
+    final centerAlignX = -1.0 + lensNorm * 2.0;
+    final rimPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2 + intensity * 0.6
+      ..shader = LinearGradient(
+        begin: Alignment(centerAlignX - 0.55, -1.0),
+        end: Alignment(centerAlignX + 0.55, 1.0),
+        colors: [
+          Colors.white.withValues(alpha: (isDark ? 0.68 : 0.98) * intensity + 0.14),
+          Colors.white.withValues(alpha: isDark ? 0.12 : 0.38),
+          Colors.white.withValues(alpha: (isDark ? 0.42 : 0.72) * intensity + 0.08),
+        ],
+      ).createShader(rect);
+    canvas.drawRRect(rrect, rimPaint);
+
+    final edgePaintLeft = Paint()
+      ..shader = RadialGradient(
+        center: const Alignment(-0.92, -0.35),
+        radius: 0.48,
+        colors: [
+          Colors.white.withValues(alpha: 0.36 * intensity * (1.15 - lensNorm * 0.65)),
+          Colors.transparent,
+        ],
+      ).createShader(rect);
+    canvas.drawRRect(rrect, edgePaintLeft);
+
+    final edgePaintRight = Paint()
+      ..shader = RadialGradient(
+        center: const Alignment(0.92, -0.35),
+        radius: 0.48,
+        colors: [
+          Colors.white.withValues(alpha: 0.36 * intensity * (0.5 + lensNorm * 0.65)),
+          Colors.transparent,
+        ],
+      ).createShader(rect);
+    canvas.drawRRect(rrect, edgePaintRight);
+  }
 
   @override
-  Widget build(BuildContext context) {
-    final p = IrPalette.of(context);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => setState(() => _down = true),
-      onTapUp: (_) => setState(() => _down = false),
-      onTapCancel: () => setState(() => _down = false),
-      onTap: widget.onTap,
-      child: Center(
-        child: AnimatedScale(
-          scale: _down && widget.springMotion ? 0.88 : 1.0,
-          duration: Duration(milliseconds: widget.springMotion ? (_down ? 80 : 280) : 0),
-          curve: _down ? Curves.easeOut : Curves.easeOutBack,
-          child: AnimatedContainer(
-            duration: widget.duration,
-            curve: widget.curve,
-            height: 44,
-            padding: EdgeInsets.symmetric(horizontal: widget.active ? 14 : 8),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(999),
-              gradient: widget.active
-                  ? LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: p.isDark
-                          ? [
-                              p.accent.withValues(alpha: 0.38),
-                              p.accentLight.withValues(alpha: 0.18),
-                            ]
-                          : [
-                              p.accent.withValues(alpha: 0.16),
-                              p.accentLight.withValues(alpha: 0.08),
-                            ],
-                    )
-                  : null,
-              border: widget.active
-                  ? Border.all(
-                      color: p.accentLight.withValues(alpha: p.isDark ? 0.55 : 0.4),
-                    )
-                  : null,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                AnimatedScale(
-                  scale: widget.active ? 1.08 : 1.0,
-                  duration: widget.duration,
-                  curve: widget.curve,
-                  child: Icon(
-                    widget.icon,
-                    size: 19,
-                    color: widget.active ? (p.isDark ? Colors.white : p.accent) : p.ink3,
-                  ),
-                ),
-                AnimatedSize(
-                  duration: widget.duration,
-                  curve: widget.curve,
-                  child: widget.active
-                      ? Padding(
-                          padding: const EdgeInsets.only(left: 5),
-                          child: Text(
-                            widget.label,
-                            maxLines: 1,
-                            overflow: TextOverflow.fade,
-                            softWrap: false,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: p.isDark ? Colors.white : p.accent,
-                            ),
-                          ),
-                        )
-                      : const SizedBox.shrink(),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
+  bool shouldRepaint(covariant _SpecularRimPainter oldDelegate) {
+    return oldDelegate.lensNorm != lensNorm ||
+        oldDelegate.intensity != intensity ||
+        oldDelegate.isDark != isDark;
   }
 }

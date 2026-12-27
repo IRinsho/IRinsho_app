@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../data/tmdb_service.dart';
 import '../data/update_service.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
@@ -26,6 +27,9 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _urlCtrl;
+  late final TextEditingController _tmdbCtrl;
+  late final TextEditingController _dandanIdCtrl;
+  late final TextEditingController _dandanSecretCtrl;
   bool _clearing = false;
   bool _checkingUpdate = false;
 
@@ -33,11 +37,17 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     _urlCtrl = TextEditingController(text: widget.settings.customSyncUrl);
+    _tmdbCtrl = TextEditingController(text: widget.settings.tmdbApiKey);
+    _dandanIdCtrl = TextEditingController(text: widget.settings.dandanAppId);
+    _dandanSecretCtrl = TextEditingController(text: widget.settings.dandanAppSecret);
   }
 
   @override
   void dispose() {
     _urlCtrl.dispose();
+    _tmdbCtrl.dispose();
+    _dandanIdCtrl.dispose();
+    _dandanSecretCtrl.dispose();
     super.dispose();
   }
 
@@ -123,6 +133,188 @@ class _SettingsPageState extends State<SettingsPage> {
                           max: 30,
                           divisions: 15,
                           onChanged: s.setGlassBlur,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 22),
+              _SectionTitle(label: '番剧、TMDB 与弹幕', p: p),
+              _SettingsCard(
+                p: p,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('TMDB API Key / Token', style: TextStyle(color: p.ink, fontSize: 15, fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 4),
+                        Text(
+                          '用于获取海报与播放器的透明 Logo 标志（支持 v3 API Key 或 v4 Bearer Token）',
+                          style: TextStyle(color: p.ink3, fontSize: 12),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _tmdbCtrl,
+                          style: TextStyle(color: p.ink, fontSize: 13.5),
+                          decoration: const InputDecoration(
+                            hintText: '填入 TMDB API Key 或 Access Token',
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: BounceTap(
+                                enabled: s.springMotion,
+                                onTap: () async {
+                                  TmdbService.clearMemoryCache();
+                                  await s.setTmdbApiKey(_tmdbCtrl.text);
+                                  if (!mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('已保存 TMDB Key'),
+                                      behavior: SnackBarBehavior.floating,
+                                    ),
+                                  );
+                                },
+                                child: Container(
+                                  height: 40,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: p.accent,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: const Text('保存 Key', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            TextButton(
+                              onPressed: () async {
+                                _tmdbCtrl.clear();
+                                TmdbService.clearMemoryCache();
+                                await s.setTmdbApiKey('');
+                              },
+                              child: Text('清空', style: TextStyle(color: p.ink2)),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(height: 1, color: p.line),
+                  SwitchListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+                    title: Text('默认开启弹幕', style: TextStyle(color: p.ink, fontSize: 15, fontWeight: FontWeight.w600)),
+                    subtitle: Text('进入播放器时自动加载并显示弹弹Play弹幕', style: TextStyle(color: p.ink3, fontSize: 12.5)),
+                    value: s.danmakuEnabled,
+                    onChanged: s.setDanmakuEnabled,
+                  ),
+                  Divider(height: 1, color: p.line),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Text('弹幕透明度', style: TextStyle(color: p.ink, fontSize: 15, fontWeight: FontWeight.w600)),
+                            const Spacer(),
+                            Text(
+                              '${(s.danmakuOpacity * 100).round()}%',
+                              style: TextStyle(color: p.accentLight, fontWeight: FontWeight.w600),
+                            ),
+                          ],
+                        ),
+                        Slider(
+                          value: s.danmakuOpacity,
+                          min: 0.25,
+                          max: 1.0,
+                          divisions: 15,
+                          onChanged: s.setDanmakuOpacity,
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(height: 1, color: p.line),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Text('弹幕字号', style: TextStyle(color: p.ink, fontSize: 15, fontWeight: FontWeight.w600)),
+                            const Spacer(),
+                            Text(
+                              '${(s.danmakuFontScale * 100).round()}%',
+                              style: TextStyle(color: p.accentLight, fontWeight: FontWeight.w600),
+                            ),
+                          ],
+                        ),
+                        Slider(
+                          value: s.danmakuFontScale,
+                          min: 0.75,
+                          max: 1.5,
+                          divisions: 15,
+                          onChanged: s.setDanmakuFontScale,
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(height: 1, color: p.line),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('弹弹Play 鉴权（可选）', style: TextStyle(color: p.ink, fontSize: 15, fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 4),
+                        Text(
+                          '若公共接口返回 401/403，可填写自己的 AppId 与 AppSecret',
+                          style: TextStyle(color: p.ink3, fontSize: 12),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _dandanIdCtrl,
+                          style: TextStyle(color: p.ink, fontSize: 13.5),
+                          decoration: const InputDecoration(hintText: 'AppId'),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _dandanSecretCtrl,
+                          obscureText: true,
+                          style: TextStyle(color: p.ink, fontSize: 13.5),
+                          decoration: const InputDecoration(hintText: 'AppSecret'),
+                        ),
+                        const SizedBox(height: 10),
+                        BounceTap(
+                          enabled: s.springMotion,
+                          onTap: () async {
+                            await s.saveDandanAuth(
+                              appId: _dandanIdCtrl.text,
+                              appSecret: _dandanSecretCtrl.text,
+                            );
+                            if (!mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('已保存弹弹Play 鉴权配置'),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                          },
+                          child: Container(
+                            height: 40,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: p.accent,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Text('保存弹幕鉴权', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                          ),
                         ),
                       ],
                     ),

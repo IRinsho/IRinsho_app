@@ -115,9 +115,9 @@ class ProfilePage extends StatelessWidget {
               children: [
                 _MiniStat(label: '笔记', value: '${data.notes.length}', p: p, spring: settings.springMotion, onTap: () => onJumpTab(1)),
                 const SizedBox(width: 10),
-                _MiniStat(label: '照片', value: '${data.photos.length}', p: p, spring: settings.springMotion, onTap: () => onJumpTab(2)),
+                _MiniStat(label: '照片', value: '${data.photos.length}', p: p, spring: settings.springMotion, onTap: () => onJumpTab(3)),
                 const SizedBox(width: 10),
-                _MiniStat(label: '影像', value: '${data.videos.length}', p: p, spring: settings.springMotion, onTap: () => onJumpTab(2)),
+                _MiniStat(label: '影像', value: '${data.videos.length}', p: p, spring: settings.springMotion, onTap: () => onJumpTab(3)),
               ],
             ),
             const SizedBox(height: 22),

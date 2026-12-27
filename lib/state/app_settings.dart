@@ -7,18 +7,52 @@ class AppSettings extends ChangeNotifier {
   static const _kSpring = 'ir_spring_motion';
   static const _kFontScale = 'ir_note_font_scale';
   static const _kSyncUrl = 'ir_custom_sync_url';
+  static const _kEmbyUrl = 'ir_emby_server_url';
+  static const _kEmbyKey = 'ir_emby_api_key';
+  static const _kEmbyUser = 'ir_emby_user_id';
+  static const _kBgmToken = 'ir_bangumi_token';
+  static const _kTmdbKey = 'ir_tmdb_api_key';
+  static const _kDanmakuEnabled = 'ir_danmaku_enabled';
+  static const _kDanmakuOpacity = 'ir_danmaku_opacity';
+  static const _kDanmakuFontScale = 'ir_danmaku_font_scale';
+  static const _kDandanAppId = 'ir_dandan_app_id';
+  static const _kDandanAppSecret = 'ir_dandan_app_secret';
 
   ThemeMode _themeMode = ThemeMode.dark;
   double _glassBlur = 20;
   bool _springMotion = true;
   double _noteFontScale = 1.0;
   String _customSyncUrl = '';
+  String _embyServerUrl = '';
+  String _embyApiKey = '';
+  String _embyUserId = '';
+  String _bangumiToken = '';
+  String _tmdbApiKey = '';
+  bool _danmakuEnabled = true;
+  double _danmakuOpacity = 0.88;
+  double _danmakuFontScale = 1.0;
+  String _dandanAppId = '';
+  String _dandanAppSecret = '';
 
   ThemeMode get themeMode => _themeMode;
   double get glassBlur => _glassBlur;
   bool get springMotion => _springMotion;
   double get noteFontScale => _noteFontScale;
   String get customSyncUrl => _customSyncUrl;
+  String get embyServerUrl => _embyServerUrl;
+  String get embyApiKey => _embyApiKey;
+  String get embyUserId => _embyUserId;
+  String get bangumiToken => _bangumiToken;
+  String get tmdbApiKey => _tmdbApiKey;
+  bool get danmakuEnabled => _danmakuEnabled;
+  double get danmakuOpacity => _danmakuOpacity;
+  double get danmakuFontScale => _danmakuFontScale;
+  String get dandanAppId => _dandanAppId;
+  String get dandanAppSecret => _dandanAppSecret;
+
+  bool get hasEmbyConfig => _embyServerUrl.isNotEmpty && _embyApiKey.isNotEmpty;
+  bool get hasTmdbKey => _tmdbApiKey.isNotEmpty;
+  bool get hasDandanAuth => _dandanAppId.isNotEmpty && _dandanAppSecret.isNotEmpty;
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -34,6 +68,16 @@ class AppSettings extends ChangeNotifier {
     _springMotion = prefs.getBool(_kSpring) ?? true;
     _noteFontScale = (prefs.getDouble(_kFontScale) ?? 1.0).clamp(0.85, 1.35);
     _customSyncUrl = prefs.getString(_kSyncUrl) ?? '';
+    _embyServerUrl = prefs.getString(_kEmbyUrl) ?? '';
+    _embyApiKey = prefs.getString(_kEmbyKey) ?? '';
+    _embyUserId = prefs.getString(_kEmbyUser) ?? '';
+    _bangumiToken = prefs.getString(_kBgmToken) ?? '';
+    _tmdbApiKey = prefs.getString(_kTmdbKey) ?? '';
+    _danmakuEnabled = prefs.getBool(_kDanmakuEnabled) ?? true;
+    _danmakuOpacity = (prefs.getDouble(_kDanmakuOpacity) ?? 0.88).clamp(0.25, 1.0);
+    _danmakuFontScale = (prefs.getDouble(_kDanmakuFontScale) ?? 1.0).clamp(0.75, 1.5);
+    _dandanAppId = prefs.getString(_kDandanAppId) ?? '';
+    _dandanAppSecret = prefs.getString(_kDandanAppSecret) ?? '';
     notifyListeners();
   }
 
@@ -70,5 +114,78 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kSyncUrl, _customSyncUrl);
+  }
+
+  Future<void> saveEmbyConfig({
+    required String serverUrl,
+    required String apiKey,
+    required String userId,
+  }) async {
+    _embyServerUrl = serverUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    _embyApiKey = apiKey.trim();
+    _embyUserId = userId.trim();
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kEmbyUrl, _embyServerUrl);
+    await prefs.setString(_kEmbyKey, _embyApiKey);
+    await prefs.setString(_kEmbyUser, _embyUserId);
+  }
+
+  Future<void> clearEmbyConfig() async {
+    _embyServerUrl = '';
+    _embyApiKey = '';
+    _embyUserId = '';
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kEmbyUrl);
+    await prefs.remove(_kEmbyKey);
+    await prefs.remove(_kEmbyUser);
+  }
+
+  Future<void> setBangumiToken(String token) async {
+    _bangumiToken = token.trim();
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kBgmToken, _bangumiToken);
+  }
+
+  Future<void> setTmdbApiKey(String key) async {
+    _tmdbApiKey = key.trim();
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kTmdbKey, _tmdbApiKey);
+  }
+
+  Future<void> setDanmakuEnabled(bool value) async {
+    _danmakuEnabled = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kDanmakuEnabled, value);
+  }
+
+  Future<void> setDanmakuOpacity(double value) async {
+    _danmakuOpacity = value.clamp(0.25, 1.0);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_kDanmakuOpacity, _danmakuOpacity);
+  }
+
+  Future<void> setDanmakuFontScale(double value) async {
+    _danmakuFontScale = value.clamp(0.75, 1.5);
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(_kDanmakuFontScale, _danmakuFontScale);
+  }
+
+  Future<void> saveDandanAuth({
+    required String appId,
+    required String appSecret,
+  }) async {
+    _dandanAppId = appId.trim();
+    _dandanAppSecret = appSecret.trim();
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kDandanAppId, _dandanAppId);
+    await prefs.setString(_kDandanAppSecret, _dandanAppSecret);
   }
 }

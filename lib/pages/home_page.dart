@@ -132,9 +132,9 @@ class HomePage extends StatelessWidget {
               children: [
                 _QuickChip(label: '笔记', count: data.notes.length, p: p, spring: settings.springMotion, onTap: () => onJumpTab(1)),
                 const SizedBox(width: 8),
-                _QuickChip(label: '照片', count: data.photos.length, p: p, spring: settings.springMotion, onTap: () => onJumpTab(2)),
+                _QuickChip(label: '照片', count: data.photos.length, p: p, spring: settings.springMotion, onTap: () => onJumpTab(3)),
                 const SizedBox(width: 8),
-                _QuickChip(label: '影像', count: data.videos.length, p: p, spring: settings.springMotion, onTap: () => onJumpTab(2)),
+                _QuickChip(label: '影像', count: data.videos.length, p: p, spring: settings.springMotion, onTap: () => onJumpTab(3)),
               ],
             ),
             if (latest != null) ...[
@@ -218,7 +218,7 @@ class HomePage extends StatelessWidget {
                   Text('留住的画面', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: p.ink)),
                   const Spacer(),
                   GestureDetector(
-                    onTap: () => onJumpTab(2),
+                    onTap: () => onJumpTab(3),
                     child: Text('相册 ↗', style: TextStyle(color: p.ink2, fontSize: 13)),
                   ),
                 ],
@@ -232,7 +232,7 @@ class HomePage extends StatelessWidget {
                           padding: EdgeInsets.only(right: photo == previewPhotos.first ? 10 : 0),
                           child: BounceTap(
                             enabled: settings.springMotion,
-                            onTap: () => onJumpTab(2),
+                            onTap: () => onJumpTab(3),
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(16),
                               child: AspectRatio(

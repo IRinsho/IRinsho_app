@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:media_kit/media_kit.dart';
 
 import 'data/archive_models.dart';
 import 'data/archive_repo.dart';
 import 'data/update_service.dart';
+import 'pages/anime_page.dart';
 import 'pages/atlas_page.dart';
 import 'pages/home_page.dart';
 import 'pages/notes_page.dart';
@@ -15,6 +17,7 @@ import 'widgets/glass_update_dialog.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  MediaKit.ensureInitialized();
   final settings = AppSettings();
   await settings.load();
   runApp(IRinshoApp(settings: settings));
@@ -139,6 +142,7 @@ class _ArchiveShellState extends State<ArchiveShell> {
         onJumpTab: (index) => setState(() => _tab = index),
       ),
       NotesPage(data: data, settings: widget.settings),
+      AnimePage(settings: widget.settings),
       PhotosPage(data: data, settings: widget.settings),
       AtlasPage(data: data, settings: widget.settings),
       ProfilePage(
