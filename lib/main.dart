@@ -6,29 +6,45 @@ import 'pages/atlas_page.dart';
 import 'pages/home_page.dart';
 import 'pages/notes_page.dart';
 import 'pages/photos_page.dart';
+import 'pages/profile_page.dart';
+import 'state/app_settings.dart';
 import 'theme/ir_theme.dart';
+import 'widgets/glass_dock.dart';
 
-void main() {
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const IRinshoApp());
+  final settings = AppSettings();
+  await settings.load();
+  runApp(IRinshoApp(settings: settings));
 }
 
 class IRinshoApp extends StatelessWidget {
-  const IRinshoApp({super.key});
+  final AppSettings settings;
+
+  const IRinshoApp({super.key, required this.settings});
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'IRinsho',
-      debugShowCheckedModeBanner: false,
-      theme: buildIrTheme(),
-      home: const ArchiveShell(),
+    return ListenableBuilder(
+      listenable: settings,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'IRinsho',
+          debugShowCheckedModeBanner: false,
+          themeMode: settings.themeMode,
+          theme: buildIrTheme(Brightness.light),
+          darkTheme: buildIrTheme(Brightness.dark),
+          home: ArchiveShell(settings: settings),
+        );
+      },
     );
   }
 }
 
 class ArchiveShell extends StatefulWidget {
-  const ArchiveShell({super.key});
+  final AppSettings settings;
+
+  const ArchiveShell({super.key, required this.settings});
 
   @override
   State<ArchiveShell> createState() => _ArchiveShellState();
@@ -56,21 +72,20 @@ class _ArchiveShellState extends State<ArchiveShell> {
     if (_syncing) return;
     setState(() => _syncing = true);
     try {
-      final fresh = await _repo.syncRemote();
+      final fresh = await _repo.syncRemote(customUrl: widget.settings.customSyncUrl);
       if (!mounted) return;
       setState(() => _data = fresh);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('已同步：${fresh.notes.length} 篇笔记 · ${fresh.photos.length} 张图'),
           behavior: SnackBarBehavior.floating,
-          backgroundColor: IrColors.panelHover,
         ),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('同步未成功：$e'),
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -79,117 +94,77 @@ class _ArchiveShellState extends State<ArchiveShell> {
     }
   }
 
+  Future<void> _clearCache() async {
+    await _repo.clearCache();
+    await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = _data;
+    final p = IrPalette.of(context);
     if (data == null) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator(color: IrColors.accentLight)),
+      return Scaffold(
+        body: Center(child: CircularProgressIndicator(color: p.accentLight)),
       );
     }
 
     final pages = [
       HomePage(
         data: data,
+        settings: widget.settings,
         syncing: _syncing,
         onSync: _sync,
         onJumpTab: (index) => setState(() => _tab = index),
       ),
-      NotesPage(data: data),
-      PhotosPage(data: data),
-      AtlasPage(data: data),
+      NotesPage(data: data, settings: widget.settings),
+      PhotosPage(data: data, settings: widget.settings),
+      AtlasPage(data: data, settings: widget.settings),
+      ProfilePage(
+        data: data,
+        settings: widget.settings,
+        syncing: _syncing,
+        onSync: _sync,
+        onClearCache: _clearCache,
+        onJumpTab: (index) => setState(() => _tab = index),
+      ),
     ];
+
+    final spring = widget.settings.springMotion;
 
     return Scaffold(
       extendBody: true,
       body: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 220),
+        duration: Duration(milliseconds: spring ? 280 : 120),
+        switchInCurve: spring ? Curves.easeOutCubic : Curves.linear,
+        switchOutCurve: Curves.easeIn,
+        transitionBuilder: (child, anim) {
+          return FadeTransition(
+            opacity: anim,
+            child: spring
+                ? SlideTransition(
+                    position: Tween<Offset>(
+                      begin: const Offset(0, 0.02),
+                      end: Offset.zero,
+                    ).animate(anim),
+                    child: child,
+                  )
+                : child,
+          );
+        },
         child: KeyedSubtree(key: ValueKey(_tab), child: pages[_tab]),
       ),
       bottomNavigationBar: SafeArea(
-        minimum: const EdgeInsets.fromLTRB(18, 0, 18, 14),
-        child: _CapsuleNav(
-          currentIndex: _tab,
-          onChanged: (i) => setState(() => _tab = i),
-        ),
-      ),
-    );
-  }
-}
-
-class _CapsuleNav extends StatelessWidget {
-  final int currentIndex;
-  final ValueChanged<int> onChanged;
-
-  const _CapsuleNav({required this.currentIndex, required this.onChanged});
-
-  static const _items = [
-    (Icons.home_rounded, '首页'),
-    (Icons.article_rounded, '笔记'),
-    (Icons.photo_library_rounded, '相册'),
-    (Icons.timeline_rounded, '图谱'),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 58,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      decoration: BoxDecoration(
-        color: const Color(0xE8101018),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: IrColors.line),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0xB3000000),
-            blurRadius: 28,
-            offset: Offset(0, 10),
+        minimum: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+        child: ListenableBuilder(
+          listenable: widget.settings,
+          builder: (context, _) => GlassDock(
+            currentIndex: _tab,
+            blurSigma: widget.settings.glassBlur,
+            springMotion: widget.settings.springMotion,
+            onChanged: (i) => setState(() => _tab = i),
           ),
-        ],
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: List.generate(_items.length, (i) {
-          final active = i == currentIndex;
-          final (icon, label) = _items[i];
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => onChanged(i),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 240),
-              curve: Curves.easeOutBack,
-              padding: EdgeInsets.symmetric(horizontal: active ? 16 : 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: active ? const Color(0x336B5BFF) : Colors.transparent,
-                borderRadius: BorderRadius.circular(999),
-                border: active
-                    ? Border.all(color: IrColors.accentLight.withValues(alpha: 0.45))
-                    : null,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    icon,
-                    size: 19,
-                    color: active ? IrColors.accentLight : IrColors.ink3,
-                  ),
-                  if (active) ...[
-                    const SizedBox(width: 6),
-                    Text(
-                      label,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: IrColors.ink,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          );
-        }),
+        ),
       ),
     );
   }

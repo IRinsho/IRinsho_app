@@ -3,50 +3,53 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../data/archive_models.dart';
+import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
+import '../widgets/bounce_tap.dart';
 import 'notes_page.dart';
 
 class AtlasPage extends StatelessWidget {
   final ArchiveData data;
+  final AppSettings settings;
 
-  const AtlasPage({super.key, required this.data});
+  const AtlasPage({super.key, required this.data, required this.settings});
 
   @override
   Widget build(BuildContext context) {
-    final sorted = data.notes.toList()
-      ..sort((a, b) => b.date.compareTo(a.date));
+    final p = IrPalette.of(context);
+    final sorted = data.notes.toList()..sort((a, b) => b.date.compareTo(a.date));
 
     return SafeArea(
       bottom: false,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 18, 20, 12),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   'ATLAS / 04',
-                  style: TextStyle(fontSize: 11, letterSpacing: 2, color: IrColors.accentLight),
+                  style: TextStyle(fontSize: 11, letterSpacing: 2, color: p.accentLight, fontWeight: FontWeight.w600),
                 ),
-                SizedBox(height: 6),
+                const SizedBox(height: 6),
                 Text(
                   '时间图谱',
-                  style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700, color: IrColors.ink),
+                  style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700, color: p.ink),
                 ),
               ],
             ),
           ),
           Expanded(
             child: sorted.isEmpty
-                ? const Center(child: Text('暂无记录', style: TextStyle(color: IrColors.ink3)))
+                ? Center(child: Text('暂无记录', style: TextStyle(color: p.ink3)))
                 : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(24, 8, 24, 112),
+                    padding: const EdgeInsets.fromLTRB(24, 8, 24, 118),
                     itemCount: sorted.length,
                     itemBuilder: (_, i) {
                       final note = sorted[i];
-                      final angle = (((i * 37) % 11) - 5) * 0.011;
+                      final angle = settings.springMotion ? (((i * 37) % 11) - 5) * 0.011 : 0.0;
                       final alignRight = i.isOdd;
                       return Stack(
                         clipBehavior: Clip.none,
@@ -57,7 +60,7 @@ class AtlasPage extends StatelessWidget {
                             bottom: 0,
                             child: Container(
                               width: 1.5,
-                              color: IrColors.accentLight.withValues(alpha: 0.35),
+                              color: p.accentLight.withValues(alpha: p.isDark ? 0.35 : 0.45),
                             ),
                           ),
                           Padding(
@@ -74,11 +77,11 @@ class AtlasPage extends StatelessWidget {
                                     width: 10,
                                     height: 10,
                                     decoration: BoxDecoration(
-                                      color: IrColors.accentLight,
+                                      color: p.accentLight,
                                       shape: BoxShape.circle,
                                       boxShadow: [
                                         BoxShadow(
-                                          color: IrColors.accent.withValues(alpha: 0.8),
+                                          color: p.accent.withValues(alpha: 0.72),
                                           blurRadius: 10,
                                         ),
                                       ],
@@ -91,32 +94,42 @@ class AtlasPage extends StatelessWidget {
                                     offset: Offset(alignRight ? 6 : 0, 0),
                                     child: Transform.rotate(
                                       angle: angle * math.pi,
-                                      child: InkWell(
+                                      child: BounceTap(
+                                        enabled: settings.springMotion,
                                         onTap: () => Navigator.of(context).push(
-                                          MaterialPageRoute(builder: (_) => NoteDetailPage(note: note)),
+                                          MaterialPageRoute(
+                                            builder: (_) => NoteDetailPage(note: note, settings: settings),
+                                          ),
                                         ),
-                                        borderRadius: BorderRadius.circular(16),
                                         child: Container(
                                           padding: const EdgeInsets.all(14),
                                           decoration: BoxDecoration(
-                                            color: IrColors.panel,
-                                            borderRadius: BorderRadius.circular(16),
-                                            border: Border.all(color: IrColors.line),
+                                            color: p.panel,
+                                            borderRadius: BorderRadius.circular(18),
+                                            border: Border.all(color: p.line),
+                                            boxShadow: [
+                                              if (!p.isDark)
+                                                const BoxShadow(
+                                                  color: Color(0x0B141428),
+                                                  blurRadius: 14,
+                                                  offset: Offset(0, 6),
+                                                ),
+                                            ],
                                           ),
                                           child: Column(
                                             crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
                                               Text(
                                                 '${note.date}  ·  ${note.category}',
-                                                style: const TextStyle(fontSize: 11.5, color: IrColors.accentLight),
+                                                style: TextStyle(fontSize: 11.5, color: p.accentLight, fontWeight: FontWeight.w500),
                                               ),
                                               const SizedBox(height: 5),
                                               Text(
                                                 note.title,
-                                                style: const TextStyle(
+                                                style: TextStyle(
                                                   fontSize: 15.5,
                                                   fontWeight: FontWeight.w600,
-                                                  color: IrColors.ink,
+                                                  color: p.ink,
                                                 ),
                                               ),
                                             ],

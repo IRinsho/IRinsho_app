@@ -1,0 +1,47 @@
+import 'package:flutter/material.dart';
+
+class BounceTap extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  final bool enabled;
+  final double pressedScale;
+  final BorderRadius? borderRadius;
+
+  const BounceTap({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.enabled = true,
+    this.pressedScale = 0.96,
+    this.borderRadius,
+  });
+
+  @override
+  State<BounceTap> createState() => _BounceTapState();
+}
+
+class _BounceTapState extends State<BounceTap> {
+  bool _down = false;
+
+  void _setDown(bool v) {
+    if (!widget.enabled || _down == v) return;
+    setState(() => _down = v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => _setDown(true),
+      onTapUp: (_) => _setDown(false),
+      onTapCancel: () => _setDown(false),
+      onTap: widget.onTap,
+      child: AnimatedScale(
+        scale: _down ? widget.pressedScale : 1.0,
+        duration: Duration(milliseconds: widget.enabled ? (_down ? 90 : 320) : 0),
+        curve: _down ? Curves.easeOut : Curves.easeOutBack,
+        child: widget.child,
+      ),
+    );
+  }
+}

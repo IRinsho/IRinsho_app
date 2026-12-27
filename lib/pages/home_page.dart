@@ -1,18 +1,22 @@
 import 'package:flutter/material.dart';
 
 import '../data/archive_models.dart';
+import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
+import '../widgets/bounce_tap.dart';
 import 'notes_page.dart';
 
 class HomePage extends StatelessWidget {
   final ArchiveData data;
+  final AppSettings settings;
   final bool syncing;
-  final VoidCallback onSync;
+  final Future<void> Function() onSync;
   final ValueChanged<int> onJumpTab;
 
   const HomePage({
     super.key,
     required this.data,
+    required this.settings,
     required this.syncing,
     required this.onSync,
     required this.onJumpTab,
@@ -20,137 +24,234 @@ class HomePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = IrPalette.of(context);
     final latest = data.notes.isNotEmpty ? data.notes.first : null;
     final moreNotes = data.notes.length > 1 ? data.notes.skip(1).take(3).toList() : const <NoteItem>[];
+    final previewPhotos = data.photos.take(2).toList();
 
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         gradient: RadialGradient(
-          center: Alignment(0, -0.78),
-          radius: 1.15,
-          colors: [Color(0x454A3BC8), Color(0xFF06060C), IrColors.bg],
+          center: const Alignment(-0.2, -0.82),
+          radius: 1.05,
+          colors: [p.heroGlow, p.bg],
         ),
       ),
       child: SafeArea(
         bottom: false,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 108),
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 114),
           children: [
             Row(
               children: [
-                const Text(
+                Text(
                   'PERSONAL ARCHIVE',
                   style: TextStyle(
                     fontSize: 11,
-                    letterSpacing: 2,
-                    color: IrColors.accentLight,
+                    letterSpacing: 2.2,
+                    color: p.accentLight,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
                 const Spacer(),
-                TextButton.icon(
-                  onPressed: syncing ? null : onSync,
-                  icon: syncing
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: IrColors.accentLight),
-                        )
-                      : const Icon(Icons.sync_rounded, size: 17, color: IrColors.accentLight),
-                  label: Text(
-                    syncing ? '同步中' : '同步',
-                    style: const TextStyle(color: IrColors.ink, fontSize: 13),
+                BounceTap(
+                  enabled: settings.springMotion,
+                  onTap: () => settings.setThemeMode(p.isDark ? ThemeMode.light : ThemeMode.dark),
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: p.panel,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: p.line),
+                    ),
+                    child: Icon(
+                      p.isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                      size: 17,
+                      color: p.ink2,
+                    ),
                   ),
-                  style: TextButton.styleFrom(
-                    backgroundColor: const Color(0x1FFFFFFF),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                    shape: const StadiumBorder(),
+                ),
+                const SizedBox(width: 8),
+                BounceTap(
+                  enabled: settings.springMotion,
+                  onTap: syncing ? null : () => onSync(),
+                  child: Container(
+                    height: 36,
+                    padding: const EdgeInsets.symmetric(horizontal: 13),
+                    decoration: BoxDecoration(
+                      color: p.panel,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: p.line),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        syncing
+                            ? SizedBox(
+                                width: 13,
+                                height: 13,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: p.accentLight),
+                              )
+                            : Icon(Icons.sync_rounded, size: 16, color: p.accentLight),
+                        const SizedBox(width: 6),
+                        Text(
+                          syncing ? '同步中' : '同步',
+                          style: TextStyle(color: p.ink, fontSize: 12.5, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 28),
+            const SizedBox(height: 26),
             RichText(
               text: TextSpan(
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 48,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -1.8,
-                  height: 1,
-                  color: IrColors.ink,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -2,
+                  height: 1.0,
+                  color: p.ink,
                 ),
                 children: [
                   TextSpan(text: data.site.homeTitle),
-                  const TextSpan(text: '.', style: TextStyle(color: IrColors.accentLight)),
+                  TextSpan(text: '.', style: TextStyle(color: p.accent)),
                 ],
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Text(
               data.site.homeMotto,
-              style: const TextStyle(fontSize: 15, height: 1.6, color: IrColors.ink2),
+              style: TextStyle(fontSize: 15, height: 1.6, color: p.ink2),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 22),
+            // 轻量横向统计胶囊
             Row(
               children: [
-                _StatPill(label: '笔记', value: '${data.notes.length}', onTap: () => onJumpTab(1)),
-                const SizedBox(width: 10),
-                _StatPill(label: '照片', value: '${data.photos.length}', onTap: () => onJumpTab(2)),
-                const SizedBox(width: 10),
-                _StatPill(label: '影像', value: '${data.videos.length}', onTap: () => onJumpTab(2)),
+                _QuickChip(label: '笔记', count: data.notes.length, p: p, spring: settings.springMotion, onTap: () => onJumpTab(1)),
+                const SizedBox(width: 8),
+                _QuickChip(label: '照片', count: data.photos.length, p: p, spring: settings.springMotion, onTap: () => onJumpTab(2)),
+                const SizedBox(width: 8),
+                _QuickChip(label: '影像', count: data.videos.length, p: p, spring: settings.springMotion, onTap: () => onJumpTab(2)),
               ],
             ),
             if (latest != null) ...[
-              const SizedBox(height: 36),
+              const SizedBox(height: 30),
               Row(
                 children: [
-                  const Text(
-                    '最近写下的',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: IrColors.ink),
-                  ),
+                  Text('最近写下的', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: p.ink)),
                   const Spacer(),
                   GestureDetector(
                     onTap: () => onJumpTab(1),
-                    child: const Text('全部 ↗', style: TextStyle(color: IrColors.ink2, fontSize: 13)),
+                    child: Text('全部 ↗', style: TextStyle(color: p.ink2, fontSize: 13)),
                   ),
                 ],
               ),
               const SizedBox(height: 14),
-              _FeaturedNoteCard(
-                note: latest,
-                coverUrl: data.site.resolveUrl(latest.cover),
+              BounceTap(
+                enabled: settings.springMotion,
                 onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => NoteDetailPage(note: latest)),
+                  MaterialPageRoute(
+                    builder: (_) => NoteDetailPage(note: latest, settings: settings),
+                  ),
+                ),
+                child: _FeaturedCard(
+                  note: latest,
+                  coverUrl: data.site.resolveUrl(latest.cover),
+                  p: p,
                 ),
               ),
             ],
             if (moreNotes.isNotEmpty) ...[
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
               ...moreNotes.map(
                 (note) => Padding(
                   padding: const EdgeInsets.only(bottom: 10),
-                  child: ListTile(
+                  child: BounceTap(
+                    enabled: settings.springMotion,
                     onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => NoteDetailPage(note: note)),
+                      MaterialPageRoute(
+                        builder: (_) => NoteDetailPage(note: note, settings: settings),
+                      ),
                     ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      side: const BorderSide(color: IrColors.line),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                      decoration: BoxDecoration(
+                        color: p.panel,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: p.line),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  note.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: p.ink, fontSize: 15, fontWeight: FontWeight.w600),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '${note.category}  ·  ${note.date}',
+                                  style: TextStyle(color: p.ink3, fontSize: 12),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(Icons.north_east_rounded, size: 16, color: p.ink3),
+                        ],
+                      ),
                     ),
-                    tileColor: IrColors.panel,
-                    title: Text(
-                      note.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: IrColors.ink, fontSize: 15, fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: Text(
-                      '${note.category}  ·  ${note.date}',
-                      style: const TextStyle(color: IrColors.ink3, fontSize: 12),
-                    ),
-                    trailing: const Icon(Icons.north_east_rounded, size: 16, color: IrColors.ink3),
                   ),
                 ),
+              ),
+            ],
+            if (previewPhotos.isNotEmpty) ...[
+              const SizedBox(height: 22),
+              Row(
+                children: [
+                  Text('留住的画面', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: p.ink)),
+                  const Spacer(),
+                  GestureDetector(
+                    onTap: () => onJumpTab(2),
+                    child: Text('相册 ↗', style: TextStyle(color: p.ink2, fontSize: 13)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: previewPhotos
+                    .map(
+                      (photo) => Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.only(right: photo == previewPhotos.first ? 10 : 0),
+                          child: BounceTap(
+                            enabled: settings.springMotion,
+                            onTap: () => onJumpTab(2),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(16),
+                              child: AspectRatio(
+                                aspectRatio: 16 / 10,
+                                child: Image.network(
+                                  data.site.resolveUrl(photo.src),
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => Container(
+                                    color: p.panel,
+                                    child: Icon(Icons.photo_outlined, color: p.ink3),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    )
+                    .toList(),
               ),
             ],
           ],
@@ -160,110 +261,117 @@ class HomePage extends StatelessWidget {
   }
 }
 
-class _StatPill extends StatelessWidget {
+class _QuickChip extends StatelessWidget {
   final String label;
-  final String value;
+  final int count;
+  final IrPalette p;
+  final bool spring;
   final VoidCallback onTap;
 
-  const _StatPill({required this.label, required this.value, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-          decoration: BoxDecoration(
-            color: IrColors.panel,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: IrColors.line),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                value,
-                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: IrColors.ink),
-              ),
-              const SizedBox(height: 2),
-              Text(label, style: const TextStyle(fontSize: 12, color: IrColors.ink3)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _FeaturedNoteCard extends StatelessWidget {
-  final NoteItem note;
-  final String coverUrl;
-  final VoidCallback onTap;
-
-  const _FeaturedNoteCard({
-    required this.note,
-    required this.coverUrl,
+  const _QuickChip({
+    required this.label,
+    required this.count,
+    required this.p,
+    required this.spring,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
-      child: Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF1F1B3E), IrColors.panel],
+    return Expanded(
+      child: BounceTap(
+        enabled: spring,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          decoration: BoxDecoration(
+            color: p.panel,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: p.line),
           ),
-          border: Border.all(color: IrColors.accentLight.withValues(alpha: 0.3)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (coverUrl.isNotEmpty)
-              AspectRatio(
-                aspectRatio: 16 / 9,
-                child: Image.network(
-                  coverUrl,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                ),
+          child: Row(
+            children: [
+              Text(
+                '$count',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: p.ink),
               ),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${note.category}  ·  ${note.date}',
-                    style: const TextStyle(fontSize: 12, color: IrColors.accentLight),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    note.title,
-                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: IrColors.ink),
-                  ),
-                  if (note.summary.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      note.summary,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 13.5, height: 1.55, color: IrColors.ink2),
-                    ),
-                  ],
-                ],
+              const SizedBox(width: 6),
+              Text(label, style: TextStyle(fontSize: 12, color: p.ink3)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FeaturedCard extends StatelessWidget {
+  final NoteItem note;
+  final String coverUrl;
+  final IrPalette p;
+
+  const _FeaturedCard({
+    required this.note,
+    required this.coverUrl,
+    required this.p,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: p.panel,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: p.isDark ? p.accentLight.withValues(alpha: 0.28) : p.line),
+        boxShadow: [
+          if (!p.isDark)
+            const BoxShadow(
+              color: Color(0x0D141428),
+              blurRadius: 20,
+              offset: Offset(0, 8),
+            ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (coverUrl.isNotEmpty)
+            AspectRatio(
+              aspectRatio: 16 / 9,
+              child: Image.network(
+                coverUrl,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
               ),
             ),
-          ],
-        ),
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${note.category}  ·  ${note.date}',
+                  style: TextStyle(fontSize: 12, color: p.accentLight, fontWeight: FontWeight.w500),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  note.title,
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: p.ink),
+                ),
+                if (note.summary.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    note.summary,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13.5, height: 1.55, color: p.ink2),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

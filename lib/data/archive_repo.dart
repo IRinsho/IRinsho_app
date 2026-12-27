@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
@@ -23,23 +25,48 @@ class ArchiveRepo {
     return ArchiveData.fromJson(jsonDecode(raw) as Map<String, dynamic>);
   }
 
-  Future<ArchiveData> syncRemote() async {
+  Future<ArchiveData> syncRemote({String customUrl = ''}) async {
     final local = await loadLocal();
-    final url = local.site.resolveUrl('data/archive.json');
+    final override = customUrl.trim();
+    final url = override.isNotEmpty
+        ? override
+        : local.site.resolveUrl('data/archive.json');
     if (url.isEmpty) {
-      throw Exception('未配置远程档案地址');
+      throw Exception('未配置同步地址，请前往「我的 → 设置」填写');
     }
-    final res = await http
-        .get(Uri.parse(url))
-        .timeout(const Duration(seconds: 12));
-    if (res.statusCode != 200) {
-      throw Exception('同步失败 (HTTP ${res.statusCode})');
+
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.hasScheme) {
+      throw Exception('同步地址格式不正确：$url');
     }
-    final body = utf8.decode(res.bodyBytes);
-    final decoded = jsonDecode(body) as Map<String, dynamic>;
-    final data = ArchiveData.fromJson(decoded);
+
+    try {
+      final res = await http.get(uri).timeout(const Duration(seconds: 15));
+      if (res.statusCode == 404) {
+        throw Exception(
+          '远程返回 404：网页仓库可能还没提交并推送 public/data/archive.json',
+        );
+      }
+      if (res.statusCode != 200) {
+        throw Exception('同步失败（HTTP ${res.statusCode}）');
+      }
+      final body = utf8.decode(res.bodyBytes);
+      final decoded = jsonDecode(body) as Map<String, dynamic>;
+      final data = ArchiveData.fromJson(decoded);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_cacheKey, body);
+      return data;
+    } on TimeoutException {
+      throw Exception('连接超时，请检查网络或稍后重试');
+    } on SocketException {
+      throw Exception('无法连接服务器，请检查手机网络状态');
+    } on FormatException {
+      throw Exception('返回的数据不是有效的 JSON 格式');
+    }
+  }
+
+  Future<void> clearCache() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_cacheKey, body);
-    return data;
+    await prefs.remove(_cacheKey);
   }
 }
