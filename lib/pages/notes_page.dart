@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_markdown/flutter_markdown.dart';
 
 import '../data/archive_models.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import '../widgets/bounce_tap.dart';
+import '../widgets/modern_markdown.dart';
 
 class NotesPage extends StatefulWidget {
   final ArchiveData data;
@@ -182,30 +182,90 @@ class NoteDetailPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = IrPalette.of(context);
+    final readingMinutes = (note.content.length / 450).ceil().clamp(1, 99);
+
     return ListenableBuilder(
       listenable: settings,
       builder: (context, _) {
         final scale = settings.noteFontScale;
         return Scaffold(
           appBar: AppBar(
-            title: Text(note.category, style: TextStyle(fontSize: 14, color: p.ink2)),
+            title: Text(
+              note.category,
+              style: TextStyle(fontSize: 13.5, color: p.ink2, fontWeight: FontWeight.w600),
+            ),
           ),
-          body: Markdown(
-            data: '# ${note.title}\n\n${note.content}',
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 48),
-            styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-              h1: TextStyle(fontSize: 26 * scale, fontWeight: FontWeight.w700, color: p.ink, height: 1.3),
-              h2: TextStyle(fontSize: 20 * scale, fontWeight: FontWeight.w700, color: p.ink, height: 1.4),
-              p: TextStyle(
-                fontSize: 15 * scale,
-                height: 1.75,
-                color: p.isDark ? const Color(0xFFE4E5EE) : const Color(0xFF232534),
-              ),
-              code: TextStyle(color: p.accentLight, backgroundColor: p.panelElevated),
-              codeblockDecoration: BoxDecoration(
-                color: p.panel,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: p.line),
+          body: ModernMarkdownView(
+            content: note.content,
+            fontScale: scale,
+            header: Padding(
+              padding: const EdgeInsets.only(bottom: 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: p.accent.withValues(alpha: p.isDark ? 0.28 : 0.14),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: p.accentLight.withValues(alpha: 0.4)),
+                        ),
+                        child: Text(
+                          note.category,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: p.isDark ? Colors.white : p.accent,
+                          ),
+                        ),
+                      ),
+                      if (note.date.isNotEmpty)
+                        Text(note.date, style: TextStyle(fontSize: 12, color: p.ink3)),
+                      Text('·  约 $readingMinutes 分钟', style: TextStyle(fontSize: 12, color: p.ink3)),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    note.title,
+                    style: TextStyle(
+                      fontSize: 27 * scale,
+                      fontWeight: FontWeight.w800,
+                      height: 1.28,
+                      letterSpacing: -0.5,
+                      color: p.ink,
+                    ),
+                  ),
+                  if (note.tags.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: note.tags
+                          .map(
+                            (tag) => Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: p.panel,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: p.line),
+                              ),
+                              child: Text(
+                                '#$tag',
+                                style: TextStyle(fontSize: 11.5, color: p.ink2),
+                              ),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                  Divider(height: 1, color: p.line),
+                ],
               ),
             ),
           ),
