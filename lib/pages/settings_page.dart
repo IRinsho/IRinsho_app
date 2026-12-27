@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../data/update_service.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import '../widgets/bounce_tap.dart';
+import '../widgets/glass_update_dialog.dart';
 
 class SettingsPage extends StatefulWidget {
   final AppSettings settings;
@@ -25,6 +27,7 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _urlCtrl;
   bool _clearing = false;
+  bool _checkingUpdate = false;
 
   @override
   void initState() {
@@ -268,6 +271,59 @@ class _SettingsPageState extends State<SettingsPage> {
                                 behavior: SnackBarBehavior.floating,
                               ),
                             );
+                          },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 22),
+              _SectionTitle(label: '关于与更新', p: p),
+              _SettingsCard(
+                p: p,
+                children: [
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                    leading: Icon(Icons.system_update_rounded, color: p.accentLight),
+                    title: Text('检查更新', style: TextStyle(color: p.ink, fontSize: 15, fontWeight: FontWeight.w600)),
+                    subtitle: Text('当前版本：${AppMeta.displayLabel}', style: TextStyle(color: p.ink3, fontSize: 12.5)),
+                    trailing: _checkingUpdate
+                        ? SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: p.accentLight),
+                          )
+                        : Icon(Icons.chevron_right_rounded, color: p.ink3),
+                    onTap: _checkingUpdate
+                        ? null
+                        : () async {
+                            setState(() => _checkingUpdate = true);
+                            try {
+                              final info = await UpdateService.checkLatest();
+                              if (!mounted) return;
+                              if (info.hasUpdate) {
+                                await showGlassUpdateDialog(
+                                  context,
+                                  info: info,
+                                  springMotion: s.springMotion,
+                                );
+                              } else {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('当前已是最新版本（${AppMeta.displayLabel}）'),
+                                    behavior: SnackBarBehavior.floating,
+                                  ),
+                                );
+                              }
+                            } catch (e) {
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(e.toString().replaceFirst('Exception: ', '')),
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            } finally {
+                              if (mounted) setState(() => _checkingUpdate = false);
+                            }
                           },
                   ),
                 ],

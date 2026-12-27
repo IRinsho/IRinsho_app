@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'data/archive_models.dart';
 import 'data/archive_repo.dart';
+import 'data/update_service.dart';
 import 'pages/atlas_page.dart';
 import 'pages/home_page.dart';
 import 'pages/notes_page.dart';
@@ -10,6 +11,7 @@ import 'pages/profile_page.dart';
 import 'state/app_settings.dart';
 import 'theme/ir_theme.dart';
 import 'widgets/glass_dock.dart';
+import 'widgets/glass_update_dialog.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -66,6 +68,25 @@ class _ArchiveShellState extends State<ArchiveShell> {
     final data = await _repo.loadLocal();
     if (!mounted) return;
     setState(() => _data = data);
+    _checkUpdateSilently();
+  }
+
+  Future<void> _checkUpdateSilently() async {
+    try {
+      final info = await UpdateService.checkLatest();
+      if (!mounted || !info.hasUpdate) return;
+      final shouldShow = await UpdateService.shouldAutoPrompt(info.tag);
+      if (!mounted || !shouldShow) return;
+      await UpdateService.markPrompted(info.tag);
+      if (!mounted) return;
+      await showGlassUpdateDialog(
+        context,
+        info: info,
+        springMotion: widget.settings.springMotion,
+      );
+    } catch (_) {
+      // 静默检查失败不打扰离线使用
+    }
   }
 
   Future<void> _sync() async {

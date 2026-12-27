@@ -24,35 +24,56 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Read app version
+        id: ver
+        run: |
+          BASE_VER=$(grep '^version:' pubspec.yaml | sed -E 's/version:[[:space:]]*([^+]+).*/\1/' | tr -d '\r ')
+          BUILD_NUM="${{ github.run_number }}"
+          TAG="v${BASE_VER}-b${BUILD_NUM}"
+          echo "version=${BASE_VER}" >> "$GITHUB_OUTPUT"
+          echo "build=${BUILD_NUM}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag: ${TAG}"
+
       - name: Ensure Android platform files
         run: |
           if [ ! -d "android" ]; then
             flutter create --platforms=android --org xyz.irinsho --project-name irinsho_app .
           fi
 
-      - name: Allow network permission in AndroidManifest
+      - name: Ensure network permission and URL queries in AndroidManifest
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
             sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' "$MANIFEST"
+          fi
+          if ! grep -q "android.intent.action.VIEW" "$MANIFEST"; then
+            sed -i 's|</manifest>|    <queries>\n        <intent>\n            <action android:name="android.intent.action.VIEW"/>\n            <data android:scheme="https"/>\n        </intent>\n    </queries>\n</manifest>|' "$MANIFEST"
           fi
 
       - name: Install dependencies
         run: flutter pub get
 
       - name: Build release APK
-        run: flutter build apk --release --split-per-abi
+        run: |
+          flutter build apk --release --split-per-abi \
+            --build-name="${{ steps.ver.outputs.version }}" \
+            --build-number="${{ steps.ver.outputs.build }}" \
+            --dart-define=APP_VERSION="${{ steps.ver.outputs.version }}" \
+            --dart-define=APP_BUILD="${{ steps.ver.outputs.build }}"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: irinsho-apk
+          name: irinsho-apk-${{ steps.ver.outputs.tag }}
           path: build/app/outputs/flutter-apk/*.apk
 
-      - name: Publish APK to Latest Release
+      - name: Publish APK to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          name: IRinsho App (Latest)
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: IRinsho App ${{ steps.ver.outputs.tag }}
           make_latest: "true"
+          generate_release_notes: true
+          overwrite_files: true
           files: build/app/outputs/flutter-apk/*.apk
