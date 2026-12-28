@@ -1,6 +1,7 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import '../theme/ir_theme.dart';
 
 /// 将已保存的敏感值脱敏显示为圆点
 String maskSecretValue(String value, {String emptyText = '未配置'}) {
@@ -33,7 +34,8 @@ class LiquidGlassBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final highContrast = MediaQuery.highContrastOf(context);
-    final surfaceTint = highContrast ? const Color(0xFF171B28) : tint;
+    final p = IrPalette.of(context);
+    final surfaceTint = highContrast ? p.panelElevated : tint.withValues(alpha: .90);
     return Container(
       decoration: BoxDecoration(
         borderRadius: borderRadius,
@@ -54,23 +56,13 @@ class LiquidGlassBox extends StatelessWidget {
           child: CustomPaint(
             foregroundPainter: _GlassRimPainter(
               borderRadius: borderRadius,
-              opacity: borderOpacity,
+              opacity: borderOpacity * .45,
             ),
             child: Container(
               padding: padding,
               decoration: BoxDecoration(
                 borderRadius: borderRadius,
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    Colors.white.withValues(alpha: 0.16),
-                    surfaceTint,
-                    surfaceTint.withValues(alpha: highContrast ? 1 : (tint.a * 0.9).clamp(0.0, 1.0)),
-                    Colors.white.withValues(alpha: 0.05),
-                  ],
-                  stops: const [0.0, 0.28, 0.78, 1.0],
-                ),
+                color: surfaceTint,
               ),
               child: child,
             ),
@@ -200,14 +192,14 @@ class _SecretTextFieldState extends State<SecretTextField> {
       obscuringCharacter: '•',
       enableSuggestions: false,
       autocorrect: false,
-      style: widget.style ?? const TextStyle(color: Colors.white, fontSize: 13.5),
+      style: widget.style ?? TextStyle(color: IrPalette.of(context).ink, fontSize: 15),
       decoration: base.copyWith(
         suffixIcon: IconButton(
           tooltip: _obscure ? '显示' : '隐藏',
           icon: Icon(
             _obscure ? Icons.visibility_off_rounded : Icons.visibility_rounded,
             size: 18,
-            color: Colors.white54,
+              color: IrPalette.of(context).ink2,
           ),
           onPressed: () => setState(() => _obscure = !_obscure),
         ),

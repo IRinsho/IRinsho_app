@@ -30,7 +30,7 @@ class AtlasPage extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'ATLAS / 04',
+                  'LumiArk',
                   style: TextStyle(fontSize: 11, letterSpacing: 2, color: p.accentLight, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 6),

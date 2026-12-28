@@ -45,7 +45,7 @@ class _NotesPageState extends State<NotesPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'NOTEBOOK / 02',
+                  'LumiArk',
                   style: TextStyle(fontSize: 11, letterSpacing: 2, color: p.accentLight, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 6),

@@ -8,6 +8,7 @@ import '../widgets/bounce_tap.dart';
 import '../widgets/glass_update_dialog.dart';
 import '../widgets/liquid_glass.dart';
 import 'anime_page.dart';
+import 'appearance_page.dart';
 
 class SettingsPage extends StatefulWidget {
   final AppSettings settings;
@@ -124,6 +125,11 @@ class _SettingsPageState extends State<SettingsPage> {
                       ],
                     ),
                   ),
+                  Divider(height: 1, color: p.line),
+                  ListTile(leading: Icon(Icons.palette_outlined, color: p.accentLight),
+                    title: const Text('外观与色彩'), subtitle: const Text('主题、海报强调色和取色诊断'),
+                    trailing: const Icon(Icons.chevron_right_rounded), onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(builder: (_) => AppearancePage(settings: s)))),
                   Divider(height: 1, color: p.line),
                   SwitchListTile(
                     contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),

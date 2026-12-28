@@ -10,6 +10,7 @@ import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import '../widgets/bounce_tap.dart';
 import '../widgets/artwork_accent.dart';
+import '../widgets/lumi_media.dart';
 import '../widgets/media_logo_title.dart';
 import 'player_page.dart';
 import 'subject_relations_page.dart';
@@ -168,153 +169,30 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
     final badges = source?.specBadges ?? const <String>[];
     final overviewText = _item.overview.trim();
 
-    return ArtworkAccent(url: backdrop, onDarkSurface: true, builder: (context, accent) => Scaffold(
-      backgroundColor: const Color(0xFF0E1428),
-      body: DecoratedBox(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFF131B36), Color(0xFF0E1428), Color(0xFF090C18)],
-          ),
-        ),
-        child: CustomScrollView(
-          slivers: [
-            // 图 7 顶部全屏海报 + 居中大 Logo + 状态胶囊
-            SliverToBoxAdapter(
-              child: SizedBox(
-                height: (MediaQuery.sizeOf(context).height * 0.48).clamp(260.0, 430.0),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Image.network(
-                      backdrop,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Image.network(
-                        poster,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => Container(color: const Color(0xFF14182E)),
-                      ),
-                    ),
-                    const DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          stops: [0.0, 0.42, 0.80, 1.0],
-                          colors: [
-                            Color(0x72000000),
-                            Colors.transparent,
-                            Color(0xCC0E1428),
-                            Color(0xFF0E1428),
-                          ],
-                        ),
-                      ),
-                    ),
-                    SafeArea(
-                      child: Align(
-                        alignment: Alignment.topCenter,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                          child: Row(
-                            children: [
-                              _GlassCircleBtn(
-                                icon: Icons.arrow_back_ios_new_rounded,
-                                onTap: () => Navigator.of(context).pop(),
-                              ),
-                              const Spacer(),
-                              _GlassCircleBtn(
-                                icon: Icons.refresh_rounded,
-                                onTap: () {
-                                  setState(() => _loading = true);
-                                  _loadDetails();
-                                },
-                              ),
-                              const SizedBox(width: 8),
-                              _GlassCircleBtn(
-                                icon: _isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                                iconColor: _isFavorite ? const Color(0xFFFF5C8A) : Colors.white,
-                                onTap: _toggleFavorite,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      left: 20,
-                      right: 20,
-                      bottom: 12,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
-                            child: SizedBox(
-                              width: 88,
-                              height: 132,
-                              child: widget.heroTag == null ? Image.network(poster, fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => const ColoredBox(color: Color(0xFF252638)))
-                                : Hero(tag: widget.heroTag!, child: Image.network(poster, fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => const ColoredBox(color: Color(0xFF252638)))),
-                            ),
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('LUMIARK  /  MEDIA',
-                                  style: TextStyle(color: accent, fontSize: 10,
-                                    fontWeight: FontWeight.w700, letterSpacing: 1.8)),
-                                const SizedBox(height: 6),
-                                MediaLogoTitle(
-                                  tmdbApiKey: s.tmdbApiKey,
-                                  title: _item.displayTitle,
-                                  fallbackLogoUrl: fallbackLogo,
-                                  preferMovie: !_item.isSeries,
-                                  maxHeight: 64,
-                                  maxWidth: 220,
-                                  alignment: Alignment.centerLeft,
-                                  fallbackStyle: const TextStyle(color: Colors.white,
-                                    fontSize: 24, fontWeight: FontWeight.w800),
-                                ),
-                                const SizedBox(height: 8),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: [
-                                    if (_item.productionYear > 0) _MetaPill(text: '${_item.productionYear}'),
-                                    ..._item.genres.take(2).map((g) => _MetaPill(text: g)),
-                                    if (_item.status.isNotEmpty)
-                                      _MetaPill(text: _item.status == 'Ended' ? '已完结' : '连载中'),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            SliverLayoutBuilder(builder: (context, constraints) => SliverAppBar(
-              pinned: true, backgroundColor: const Color(0xFF11182D), foregroundColor: Colors.white,
-              title: Opacity(opacity: MediaQuery.disableAnimationsOf(context) ? 1 :
-                (constraints.scrollOffset / 42).clamp(0.0, 1.0),
-                child: Text(_item.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis)),
-              actions: [IconButton(tooltip: _isFavorite ? '取消收藏' : '收藏', onPressed: _toggleFavorite,
-                icon: AnimatedSwitcher(duration: widget.settings.springMotion && !MediaQuery.disableAnimationsOf(context)
-                  ? const Duration(milliseconds: 260) : Duration.zero,
-                  child: Icon(_isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                    key: ValueKey(_isFavorite), color: _isFavorite ? const Color(0xFFFF6599) : Colors.white,
-                    shadows: _isFavorite && widget.settings.springMotion && !MediaQuery.disableAnimationsOf(context)
-                      ? const [Shadow(color: Color(0xFFFF6599), blurRadius: 14)] : const [])))],
-            )),
-            SliverPadding(
+    return ArtworkAccent(url: backdrop, mode: s.artworkMode, fixedColor: Color(s.artworkColor),
+      onDarkSurface: p.isDark, builder: (context, accent) => Scaffold(
+      backgroundColor: p.bg,
+      body: CustomScrollView(slivers: [
+        SliverAppBar(pinned: true, backgroundColor: p.bg, foregroundColor: p.ink,
+          title: Text(_item.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+          actions: [
+            IconButton(tooltip: '刷新详情', onPressed: _loadDetails, icon: const Icon(Icons.refresh_rounded)),
+            IconButton(tooltip: _isFavorite ? '取消收藏' : '收藏', onPressed: _toggleFavorite,
+              icon: Icon(_isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                color: _isFavorite ? p.accentLight : p.ink2)),
+          ]),
+        SliverToBoxAdapter(child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 900),
+          child: Padding(padding: const EdgeInsets.fromLTRB(20, 8, 20, 12), child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start, children: [
+              AspectRatio(aspectRatio: 16 / 9, child: LumiFeatureArt(url: backdrop, portrait: !_item.hasBackdrop, settings: s)),
+              const SizedBox(height: 18),
+              Text(_item.displayTitle, style: TextStyle(color: p.ink, fontSize: 30, height: 1.18, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              Text([if (_item.productionYear > 0) _item.productionYear.toString(), ..._item.genres.take(3),
+                if (_item.status == 'Ended') '已完结' else if (_item.status.isNotEmpty) '连载中'].join(' · '),
+                style: TextStyle(color: p.ink2, fontSize: 14)),
+            ]))))),
+        SliverPadding(
               padding: EdgeInsets.fromLTRB(
                 ((MediaQuery.sizeOf(context).width - 900) / 2).clamp(18.0, double.infinity),
                 6,
@@ -336,13 +214,13 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                             height: 50,
                             padding: const EdgeInsets.symmetric(horizontal: 18),
                             decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.90),
+                              color: p.ink,
                               borderRadius: BorderRadius.circular(999),
                             ),
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                const Icon(Icons.play_arrow_rounded, color: Colors.black, size: 26),
+                                Icon(Icons.play_arrow_rounded, color: p.bg, size: 26),
                                 const SizedBox(width: 6),
                                 Flexible(
                                   child: Column(
@@ -351,14 +229,14 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                                     children: [
                                       Text(
                                         primaryEp.playbackPositionTicks > 0 ? '继续播放' : '立即播放',
-                                        style: const TextStyle(color: Colors.black, fontSize: 14.5, fontWeight: FontWeight.w800),
+                                        style: TextStyle(color: p.bg, fontSize: 14.5, fontWeight: FontWeight.w800),
                                       ),
                                       if (_episodes.isNotEmpty)
                                         Text(
                                           '${primaryEp.episodeCode} · ${primaryEp.name}',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(color: Colors.black54, fontSize: 10.5, fontWeight: FontWeight.w600),
+                                          style: TextStyle(color: p.bg, fontSize: 10.5, fontWeight: FontWeight.w600),
                                         ),
                                     ],
                                   ),
@@ -372,7 +250,7 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                       _GlassCircleBtn(
                         size: 48,
                         icon: _isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                        iconColor: _isFavorite ? const Color(0xFFFF5C8A) : Colors.white,
+                        iconColor: _isFavorite ? p.accentLight : p.ink,
                         onTap: _toggleFavorite,
                       ),
                     ],
@@ -392,7 +270,7 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                           overviewText.isNotEmpty ? overviewText : '暂无剧情简介（等待服务器刮削信息）。',
                           maxLines: _expandOverview ? 20 : 3,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Colors.white70, fontSize: 13.5, height: 1.58),
+                          style: TextStyle(color: p.ink2, fontSize: 13.5, height: 1.58),
                         ),
                         if (overviewText.length > 70)
                           Padding(
@@ -415,15 +293,15 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                             color: const Color(0xFFF5C518),
                             borderRadius: BorderRadius.circular(4),
                           ),
-                          child: const Text(
+                          child: Text(
                             '评分',
-                            style: TextStyle(color: Colors.black, fontSize: 10, fontWeight: FontWeight.w800),
+                            style: TextStyle(color: p.bg, fontSize: 10, fontWeight: FontWeight.w800),
                           ),
                         ),
                         const SizedBox(width: 6),
                         Text(
                           _item.communityRating.toStringAsFixed(1),
-                          style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700),
+                          style: TextStyle(color: p.ink, fontSize: 13, fontWeight: FontWeight.w700),
                         ),
                       ],
                     ),
@@ -432,10 +310,10 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                     TextButton.icon(onPressed: () async {
                       final added = await WatchPlan.toggle(_item);
                       if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(added ? '已加入观看计划' : '已移出观看计划')));
-                    }, icon: const Icon(Icons.playlist_add_rounded), label: const Text('切换观看计划')),
+                    }, icon: Icon(Icons.playlist_add_rounded), label: Text('切换观看计划')),
                     TextButton.icon(onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
                       builder: (_) => SubjectRelationsPage(title: _item.displayTitle))),
-                      icon: const Icon(Icons.account_tree_outlined), label: const Text('作品关系')),
+                      icon: Icon(Icons.account_tree_outlined), label: Text('作品关系')),
                   ]),
                   // 分集横滑卡片
                   if (_loading) ...[
@@ -445,23 +323,23 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                     const SizedBox(height: 24),
                     Row(
                       children: [
-                        const Text(
+                        Text(
                           '剧集',
-                          style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
+                          style: TextStyle(color: p.ink, fontSize: 18, fontWeight: FontWeight.w800),
                         ),
                         const Spacer(),
-                        Text('${seasonEpisodes.length} 集', style: const TextStyle(color: Colors.white60, fontSize: 13)),
+                        Text('${seasonEpisodes.length} 集', style: TextStyle(color: p.ink2, fontSize: 13)),
                         IconButton(tooltip: _episodeList ? '卡片布局' : '列表布局',
                           onPressed: () => setState(() => _episodeList = !_episodeList),
-                          icon: Icon(_episodeList ? Icons.grid_view_rounded : Icons.view_list_rounded, color: Colors.white70)),
+                          icon: Icon(_episodeList ? Icons.grid_view_rounded : Icons.view_list_rounded, color: p.ink2)),
                       ],
                     ),
                     const SizedBox(height: 10),
                     if (_seasons.length > 3)
                       DropdownButton<int>(
                         value: _selectedSeason,
-                        dropdownColor: const Color(0xFF1B2036),
-                        style: const TextStyle(color: Colors.white, fontSize: 14),
+                        dropdownColor: p.panelElevated,
+                        style: TextStyle(color: p.ink, fontSize: 14),
                         items: [for (final season in _seasons.keys)
                           DropdownMenuItem(value: season, child: Text(seasonLabel(season)))],
                         onChanged: (season) => setState(() => _selectedSeason = season),
@@ -485,10 +363,10 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                     const SizedBox(height: 12),
                     if (_episodeList) ...[
                       for (final ep in seasonEpisodes) ListTile(contentPadding: EdgeInsets.zero,
-                        leading: Icon(ep.played ? Icons.check_circle_outline : Icons.play_circle_outline, color: Colors.white70),
-                        title: Text(ep.episodeCode + ' · ' + ep.name, style: const TextStyle(color: Colors.white)),
+                        leading: Icon(ep.played ? Icons.check_circle_outline : Icons.play_circle_outline, color: p.ink2),
+                        title: Text(ep.episodeCode + ' · ' + ep.name, style: TextStyle(color: p.ink)),
                         subtitle: ep.overview.isEmpty ? null : Text(ep.overview, maxLines: 2, overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Colors.white60)),
+                          style: TextStyle(color: p.ink2)),
                         onTap: () => _playEpisode(ep, queue: _episodes)),
                     ] else SizedBox(
                       height: MediaQuery.sizeOf(context).width >= 700 ? 370 : 186,
@@ -557,7 +435,7 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                                     ep.overview.isNotEmpty ? ep.overview : '点击直接在线播放',
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(color: Colors.white60, fontSize: 11.5, height: 1.35),
+                                    style: TextStyle(color: p.ink2, fontSize: 11.5, height: 1.35),
                                   ),
                                 ],
                               ),
@@ -570,17 +448,17 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                   // 资源规格卡片
                   if (badges.isNotEmpty) ...[
                     const SizedBox(height: 24),
-                    const Text(
+                    Text(
                       '资源',
-                      style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
+                      style: TextStyle(color: p.ink, fontSize: 18, fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(height: 10),
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF15203E).withValues(alpha: 0.72),
+                        color: p.panel,
                         borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: const Color(0xFF3B82F6).withValues(alpha: 0.75), width: 1.2),
+                        border: Border.all(color: p.line, width: 1.2),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -593,12 +471,12 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                                   (b) => Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                     decoration: BoxDecoration(
-                                      color: Colors.white.withValues(alpha: 0.14),
+                                      color: p.panelElevated,
                                       borderRadius: BorderRadius.circular(6),
                                     ),
                                     child: Text(
                                       b,
-                                      style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700),
+                                      style: TextStyle(color: p.ink, fontSize: 11, fontWeight: FontWeight.w700),
                                     ),
                                   ),
                                 )
@@ -607,11 +485,11 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                           const SizedBox(height: 10),
                           Row(
                             children: [
-                              const Icon(Icons.dns_rounded, color: Color(0xFF4ADE80), size: 15),
+                              Icon(Icons.dns_rounded, color: Color(0xFF4ADE80), size: 15),
                               const SizedBox(width: 6),
                               Text(
                                 'Emby 直连在线串流',
-                                style: TextStyle(color: Colors.white.withValues(alpha: 0.9), fontSize: 12.5, fontWeight: FontWeight.w700),
+                                style: TextStyle(color: p.ink2, fontSize: 12.5, fontWeight: FontWeight.w700),
                               ),
                             ],
                           ),
@@ -622,9 +500,9 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                   // 演职人员
                   if (_item.people.isNotEmpty) ...[
                     const SizedBox(height: 24),
-                    const Text(
+                    Text(
                       '演职人员',
-                      style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
+                      style: TextStyle(color: p.ink, fontSize: 18, fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(height: 12),
                     SizedBox(
@@ -647,7 +525,7 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                                   backgroundColor: const Color(0xFF202A4A),
                                   backgroundImage: avatar.isNotEmpty ? NetworkImage(avatar) : null,
                                   child: avatar.isEmpty
-                                      ? const Icon(Icons.person_rounded, color: Colors.white38)
+                                      ? Icon(Icons.person_rounded, color: Colors.white38)
                                       : null,
                                 ),
                                 const SizedBox(height: 6),
@@ -655,13 +533,13 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                                   person.name,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600),
+                                  style: TextStyle(color: p.ink, fontSize: 11.5, fontWeight: FontWeight.w600),
                                 ),
                                 Text(
                                   person.role,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(color: Colors.white54, fontSize: 10),
+                                  style: TextStyle(color: p.ink3, fontSize: 10),
                                 ),
                               ],
                             ),
@@ -673,9 +551,9 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                   // 类型标签
                   if (_item.genres.isNotEmpty) ...[
                     const SizedBox(height: 20),
-                    const Text(
+                    Text(
                       '类型',
-                      style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
+                      style: TextStyle(color: p.ink, fontSize: 18, fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(height: 10),
                     Wrap(
@@ -686,10 +564,10 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                             (g) => Container(
                               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                               decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.10),
+                                color: p.panelElevated,
                                 borderRadius: BorderRadius.circular(999),
                               ),
-                              child: Text(g, style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
+                              child: Text(g, style: TextStyle(color: p.ink2, fontSize: 12.5)),
                             ),
                           )
                           .toList(),
@@ -697,9 +575,9 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                   ],
                   // 艺术图（海报 / 剧照 / Logo）
                   const SizedBox(height: 24),
-                  const Text(
+                  Text(
                     '艺术图',
-                    style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
+                    style: TextStyle(color: p.ink, fontSize: 18, fontWeight: FontWeight.w800),
                   ),
                   const SizedBox(height: 10),
                   Row(
@@ -712,7 +590,7 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                           selectedColor: const Color(0xFF3B82F6),
                           backgroundColor: Colors.white.withValues(alpha: 0.08),
                           labelStyle: TextStyle(
-                            color: _artTab == entry.$1 ? Colors.white : Colors.white70,
+                            color: _artTab == entry.$1 ? Colors.white : p.ink2,
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
                           ),
@@ -741,7 +619,7 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                                 maxHeight: 84,
                                 maxWidth: 260,
                                 alignment: Alignment.center,
-                                fallbackStyle: const TextStyle(color: Colors.white70, fontSize: 18, fontWeight: FontWeight.w700),
+                                fallbackStyle: TextStyle(color: p.ink2, fontSize: 18, fontWeight: FontWeight.w700),
                               ),
                             )
                           : Image.network(
@@ -756,7 +634,6 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
             ),
           ],
         ),
-      ),
     ));
   }
 }

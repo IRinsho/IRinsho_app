@@ -9,7 +9,7 @@ class MediaReveal extends StatelessWidget {
   Widget build(BuildContext context) {
     final enabled = motion && !MediaQuery.disableAnimationsOf(context);
     return TweenAnimationBuilder<double>(tween: Tween(begin: 0, end: 1),
-      duration: enabled ? const Duration(milliseconds: 650) : Duration.zero,
+      duration: enabled ? const Duration(milliseconds: 300) : Duration.zero,
       child: child, builder: (_, value, child) {
         final progress = Curves.easeOutCubic.transform(((value - delay) / (1 - delay)).clamp(0.0, 1.0));
         return Opacity(opacity: progress, child: Transform.translate(offset: Offset(0, (1 - progress) * 12), child: child));
@@ -26,8 +26,8 @@ class ArtworkZoom extends StatelessWidget {
   Widget build(BuildContext context) {
     final enabled = motion && !MediaQuery.disableAnimationsOf(context);
     return ClipRect(child: TweenAnimationBuilder<double>(
-      tween: Tween(begin: enabled ? 1.035 : 1, end: 1),
-      duration: enabled ? const Duration(milliseconds: 650) : Duration.zero,
+      tween: Tween(begin: enabled ? 1.01 : 1, end: 1),
+      duration: enabled ? const Duration(milliseconds: 300) : Duration.zero,
       curve: Curves.easeOutCubic, child: child,
       builder: (_, scale, child) => Transform.scale(scale: scale, child: child),
     ));

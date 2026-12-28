@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/archive_models.dart';
+import '../data/update_service.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import '../widgets/bounce_tap.dart';
@@ -36,7 +37,7 @@ class ProfilePage extends StatelessWidget {
         gradient: RadialGradient(
           center: const Alignment(0.65, -0.82),
           radius: 1.0,
-          colors: [p.heroGlow, p.bg],
+          colors: [p.bg, p.bg],
         ),
       ),
       child: SafeArea(
@@ -45,8 +46,8 @@ class ProfilePage extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 114),
           children: [
             Text(
-              'PROFILE / 05',
-              style: TextStyle(fontSize: 11, letterSpacing: 2, color: p.accentLight, fontWeight: FontWeight.w600),
+              '我的',
+              style: TextStyle(fontSize: 28, color: p.ink, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 18),
             // 个人名片头
@@ -80,7 +81,7 @@ class ProfilePage extends StatelessWidget {
                     ),
                     alignment: Alignment.center,
                     child: const Text(
-                      'IR',
+                      'LA',
                       style: TextStyle(
                         fontSize: 24,
                         fontWeight: FontWeight.w800,
@@ -140,7 +141,7 @@ class ProfilePage extends StatelessWidget {
                       color: p.accentLight,
                     ),
                     title: Text('深色主题', style: TextStyle(color: p.ink, fontSize: 15, fontWeight: FontWeight.w600)),
-                    subtitle: Text(isDark ? '已开启纯黑暗夜模式' : '当前为浅色纸感模式', style: TextStyle(color: p.ink3, fontSize: 12.5)),
+                    subtitle: Text(isDark ? '当前为深色主题' : '当前为浅色主题', style: TextStyle(color: p.ink3, fontSize: 12.5)),
                     value: isDark,
                     onChanged: (v) => settings.setThemeMode(v ? ThemeMode.dark : ThemeMode.light),
                   ),
@@ -203,7 +204,7 @@ class ProfilePage extends StatelessWidget {
             const SizedBox(height: 24),
             Center(
               child: Text(
-                'IRinsho Archive · v0.2.0',
+                'LumiArk · ',
                 style: TextStyle(fontSize: 12, color: p.ink3, letterSpacing: 0.6),
               ),
             ),

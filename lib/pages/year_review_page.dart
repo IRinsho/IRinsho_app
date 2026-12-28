@@ -28,7 +28,7 @@ class _YearReviewPageState extends State<YearReviewPage> {
       image.dispose();
       if (data == null) throw StateError('编码失败');
       final Uint8List bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
-      await LocalDocuments.save(bytes, name: '琉璃映记-$year-回顾-${page + 1}.png', mime: 'image/png');
+      await LocalDocuments.save(bytes, name: 'LumiArk-$year-回顾-${page + 1}.png', mime: 'image/png');
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('保存失败，请重试')));
     } finally { if (mounted) setState(() => saving = false); }

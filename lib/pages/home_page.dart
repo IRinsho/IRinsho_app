@@ -67,7 +67,7 @@ class HomePage extends StatelessWidget {
         gradient: RadialGradient(
           center: const Alignment(-0.2, -0.82),
           radius: 1.05,
-          colors: [p.heroGlow, p.bg],
+          colors: [p.bg, p.bg],
         ),
       ),
       child: SafeArea(
@@ -78,7 +78,7 @@ class HomePage extends StatelessWidget {
             Row(
               children: [
                 Text(
-                  'PERSONAL ARCHIVE',
+                  'LumiArk',
                   style: TextStyle(
                     fontSize: 11,
                     letterSpacing: 2.2,
@@ -143,9 +143,9 @@ class HomePage extends StatelessWidget {
             RichText(
               text: TextSpan(
                 style: TextStyle(
-                  fontSize: 48,
+                  fontSize: 32,
                   fontWeight: FontWeight.w800,
-                  letterSpacing: -2,
+                  letterSpacing: 0,
                   height: 1.0,
                   color: p.ink,
                 ),

@@ -42,7 +42,7 @@ class IRinshoApp extends StatelessWidget {
       listenable: Listenable.merge([settings, NavigationLayout.instance]),
       builder: (context, _) {
         return MaterialApp(
-          title: '琉璃映记',
+          title: 'LumiArk',
           debugShowCheckedModeBanner: false,
           themeMode: settings.themeMode,
           theme: buildIrTheme(Brightness.light),

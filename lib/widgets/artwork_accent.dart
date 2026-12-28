@@ -1,133 +1,168 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-/// Samples a small copy of the artwork for a readable accent color.
+import '../data/artwork_palette.dart';
+export '../data/artwork_palette.dart';
+
+class ArtworkResult {
+  final ArtworkPalette? palette;
+  final String status;
+  final int milliseconds;
+  const ArtworkResult(this.palette, this.status, this.milliseconds);
+}
+
+Map<String, dynamic>? _extract(Map<String, dynamic> data) {
+  final bytes = data['bytes'] as Uint8List;
+  return extractArtworkPalette(ByteData.sublistView(bytes), data['width'] as int, data['height'] as int)?.toJson();
+}
+
+class ArtworkColors {
+  static final _memory = <String, Future<ArtworkResult>>{};
+  static String _key(String url) => 'art_palette_v2_${sha256.convert(utf8.encode(url))}';
+
+  static Future<ArtworkResult> load(String url, {bool refresh = false}) {
+    if (url.isEmpty) return Future.value(const ArtworkResult(null, '无图片地址', 0));
+    if (refresh) _memory.remove(url);
+    if (_memory.length >= 64 && !_memory.containsKey(url)) _memory.remove(_memory.keys.first);
+    return _memory.putIfAbsent(url, () async {
+      final result = await _load(url, refresh);
+      if (result.palette == null) _memory.remove(url);
+      return result;
+    });
+  }
+
+  static Future<ArtworkResult> _load(String url, bool refresh) async {
+    final watch = Stopwatch()..start();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (refresh) await NetworkImage(url).evict();
+      final key = _key(url);
+      final override = prefs.getInt('override_$key');
+      if (override != null) {
+        return ArtworkResult(ArtworkPalette([Color(override)], 1), '手动选色', watch.elapsedMilliseconds);
+      }
+      if (!refresh) {
+        try {
+          final saved = jsonDecode(prefs.getString(key) ?? '{}') as Map<String, dynamic>;
+          if (saved['time'] is int && DateTime.now().millisecondsSinceEpoch - (saved['time'] as int) < const Duration(days: 7).inMilliseconds) {
+            final palette = ArtworkPalette.fromJson(saved);
+            if (palette.candidates.isNotEmpty) return ArtworkResult(palette, '本地缓存', watch.elapsedMilliseconds);
+          }
+        } catch (_) {}
+      }
+      final stream = NetworkImage(url).resolve(ImageConfiguration.empty);
+      final ready = Completer<ImageInfo>();
+      final listener = ImageStreamListener((info, _) {
+        if (!ready.isCompleted) { ready.complete(info); } else { info.dispose(); }
+      }, onError: (Object error, StackTrace? stack) {
+        if (!ready.isCompleted) ready.completeError(error, stack);
+      });
+      stream.addListener(listener);
+      ImageInfo? info;
+      ui.Image? image;
+      ui.Picture? picture;
+      try {
+        info = await ready.future.timeout(const Duration(seconds: 15));
+        final source = Size(info.image.width.toDouble(), info.image.height.toDouble());
+        final fitted = applyBoxFit(BoxFit.contain, source, const Size(48, 48));
+        final width = fitted.destination.width.round().clamp(1, 48);
+        final height = fitted.destination.height.round().clamp(1, 48);
+        final recorder = ui.PictureRecorder();
+        final canvas = Canvas(recorder);
+        canvas.drawImageRect(info.image, Offset.zero & source,
+          Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()), Paint()..filterQuality = FilterQuality.medium);
+        picture = recorder.endRecording();
+        image = await picture.toImage(width, height);
+        final data = await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+        if (data == null) return ArtworkResult(null, '无法读取像素', watch.elapsedMilliseconds);
+        final json = await compute(_extract, {'bytes': data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes), 'width': width, 'height': height});
+        if (json == null) return ArtworkResult(null, '无可用像素', watch.elapsedMilliseconds);
+        final palette = ArtworkPalette.fromJson(json);
+        try {
+          final keys = prefs.getKeys().where((k) => k.startsWith('art_palette_v2_')).toList();
+          if (keys.length >= 160 && !keys.contains(key)) await prefs.remove(keys.first);
+          await prefs.setString(key, jsonEncode({...json, 'time': DateTime.now().millisecondsSinceEpoch}));
+        } catch (_) {}
+        return ArtworkResult(palette, '提取成功', watch.elapsedMilliseconds);
+      } finally {
+        stream.removeListener(listener);
+        info?.dispose(); image?.dispose(); picture?.dispose();
+      }
+    } on TimeoutException {
+      return ArtworkResult(null, '图片加载超时', watch.elapsedMilliseconds);
+    } catch (_) {
+      return ArtworkResult(null, '图片加载或取色失败', watch.elapsedMilliseconds);
+    }
+  }
+
+  static Future<void> setOverride(String url, Color? color) async {
+    if (url.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    final key = 'override_${_key(url)}';
+    if (color == null) { await prefs.remove(key); } else { await prefs.setInt(key, color.toARGB32()); }
+    _memory.remove(url);
+  }
+
+  static Future<void> clear() async {
+    _memory.clear();
+    final prefs = await SharedPreferences.getInstance();
+    for (final key in prefs.getKeys().where((k) => k.startsWith('art_palette_v2_')).toList()) {
+      await prefs.remove(key);
+    }
+  }
+}
+
+/// Compatibility for consumers that only need a theme-adjusted accent.
 class ArtworkAccent extends StatefulWidget {
   final String url;
   final Color fallback;
   final bool? onDarkSurface;
+  final String mode;
+  final Color fixedColor;
+  final bool rawColor;
   final Widget Function(BuildContext, Color) builder;
-
   const ArtworkAccent({super.key, required this.url, required this.builder, this.onDarkSurface,
-    this.fallback = const Color(0xFF6B5BFF)});
-
+    this.mode = 'auto', this.fixedColor = const Color(0xFF7775FF), this.rawColor = false,
+    this.fallback = const Color(0xFF777982)});
   @override
   State<ArtworkAccent> createState() => _ArtworkAccentState();
 }
 
 class _ArtworkAccentState extends State<ArtworkAccent> {
-  static final _cache = <String, Future<Color?>>{};
-  Color? _color;
+  ArtworkPalette? _palette;
   int _generation = 0;
-
   @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
+  void initState() { super.initState(); _load(); }
   @override
   void didUpdateWidget(covariant ArtworkAccent oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.url != widget.url) {
-      _color = null;
-      _load();
-    }
+    if (oldWidget.url != widget.url || oldWidget.mode != widget.mode) { _palette = null; _load(); }
   }
-
   Future<void> _load() async {
     final generation = ++_generation;
-    final url = widget.url;
-    if (url.isEmpty) return;
-    if (_cache.length >= 64 && !_cache.containsKey(url)) _cache.remove(_cache.keys.first);
-    final future = _cache.putIfAbsent(url, () => _sample(url));
-    final color = await future;
-    // Network and decode failures should be retried on the next visit.
-    if (color == null && identical(_cache[url], future)) _cache.remove(url);
-    if (mounted && generation == _generation && color != null) setState(() => _color = color);
+    if (widget.mode != 'auto') return;
+    final result = await ArtworkColors.load(widget.url);
+    if (mounted && generation == _generation) setState(() => _palette = result.palette);
   }
-
-  static Future<Color?> _sample(String url) async {
-    final stream = NetworkImage(url).resolve(ImageConfiguration.empty);
-    final completer = Completer<ImageInfo>();
-    late ImageStreamListener listener;
-    listener = ImageStreamListener((info, _) {
-      if (!completer.isCompleted) { completer.complete(info); } else { info.dispose(); }
-    }, onError: (Object error, StackTrace? stack) {
-      if (!completer.isCompleted) completer.completeError(error, stack);
-    });
-    stream.addListener(listener);
-    ImageInfo? info;
-    ui.Image? small;
-    ui.Picture? picture;
-    try {
-      info = await completer.future.timeout(const Duration(seconds: 15));
-      final recorder = ui.PictureRecorder();
-      final canvas = Canvas(recorder);
-      final source = Size(info.image.width.toDouble(), info.image.height.toDouble());
-      const bounds = Rect.fromLTWH(0, 0, 64, 64);
-      final fitted = applyBoxFit(BoxFit.contain, source, bounds.size);
-      canvas.drawImageRect(info.image, Alignment.center.inscribe(fitted.source, Offset.zero & source),
-        Alignment.center.inscribe(fitted.destination, bounds), Paint()..filterQuality = FilterQuality.medium);
-      picture = recorder.endRecording();
-      small = await picture.toImage(64, 64);
-      final bytes = await small.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
-      if (bytes == null) return null;
-      return selectArtworkColor(bytes);
-    } catch (_) {
-      return null;
-    } finally {
-      stream.removeListener(listener);
-      info?.dispose();
-      small?.dispose();
-      picture?.dispose();
-    }
-  }
-
   @override
-  Widget build(BuildContext context) => widget.builder(context, readableArtworkColor(
-    _color ?? widget.fallback, darkSurface: widget.onDarkSurface ?? Theme.of(context).brightness == Brightness.dark,
-  ));
+  Widget build(BuildContext context) {
+    final dark = widget.onDarkSurface ?? Theme.of(context).brightness == Brightness.dark;
+    final color = switch (widget.mode) {
+      'brand' => const Color(0xFF7775FF),
+      'neutral' => const Color(0xFF858791),
+      'custom' => widget.fixedColor,
+      _ => _palette?.dominant ?? widget.fallback,
+    };
+    return widget.builder(context, widget.rawColor ? color : readableArtworkColor(color, darkSurface: dark));
+  }
 }
 
-/// Groups nearby hues so compression noise and isolated bright pixels have less influence.
-Color? selectArtworkColor(ByteData pixels) {
-  const bins = 24;
-  final weights = List<double>.filled(bins, 0);
-  final red = List<double>.filled(bins, 0), green = List<double>.filled(bins, 0), blue = List<double>.filled(bins, 0);
-  for (var i = 0; i + 3 < pixels.lengthInBytes; i += 4) {
-    if (pixels.getUint8(i + 3) < 200) continue;
-    final r = pixels.getUint8(i), g = pixels.getUint8(i + 1), b = pixels.getUint8(i + 2);
-    final hsl = HSLColor.fromColor(Color.fromARGB(255, r, g, b));
-    if (hsl.saturation < 0.16 || hsl.lightness < 0.10 || hsl.lightness > 0.92) continue;
-    final bin = (hsl.hue / 15).floor() % bins;
-    final weight = (0.35 + 0.65 * hsl.saturation) * (1 - 1.35 * (hsl.lightness - 0.52).abs());
-    weights[bin] += weight;
-    red[bin] += r * weight; green[bin] += g * weight; blue[bin] += b * weight;
-  }
-  double score(int i) => weights[i] + .55 * (weights[(i + bins - 1) % bins] + weights[(i + 1) % bins]);
-  var best = 0;
-  for (var i = 1; i < bins; i++) { if (score(i) > score(best)) best = i; }
-  if (score(best) == 0) return null;
-  var total = 0.0, r = 0.0, g = 0.0, b = 0.0;
-  for (final i in [(best + bins - 1) % bins, best, (best + 1) % bins]) {
-    final factor = i == best ? 1.0 : .55;
-    total += weights[i] * factor; r += red[i] * factor; g += green[i] * factor; b += blue[i] * factor;
-  }
-  return Color.fromARGB(255, (r / total).round(), (g / total).round(), (b / total).round());
-}
-
-Color readableArtworkColor(Color color, {required bool darkSurface}) {
-  final background = darkSurface ? const Color(0xFF0E1428) : const Color(0xFFF5F5FA);
-  var hsl = HSLColor.fromColor(color);
-  for (var i = 0; i < 24; i++) {
-    final result = hsl.toColor();
-    final a = result.computeLuminance(), b = background.computeLuminance();
-    if ((a > b ? (a + 0.05) / (b + 0.05) : (b + 0.05) / (a + 0.05)) >= 4.5) return result;
-    hsl = hsl.withLightness((hsl.lightness + (darkSurface ? 0.035 : -0.035)).clamp(0.0, 1.0));
-  }
-  return darkSurface ? Colors.white : const Color(0xFF202331);
-}
+Color? selectArtworkColor(ByteData pixels) =>
+    extractArtworkPalette(pixels, pixels.lengthInBytes ~/ 4, 1)?.dominant;

@@ -36,7 +36,7 @@ class _PhotosPageState extends State<PhotosPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'GALLERY / 03',
+                  'LumiArk',
                   style: TextStyle(fontSize: 11, letterSpacing: 2, color: p.accentLight, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 6),

@@ -28,7 +28,7 @@ class PlaybackService : Service() {
             if (active != null) { active.applyState(data); return }
             if (data["playing"] != true) return
             val intent = Intent(context, PlaybackService::class.java).apply {
-                putExtra("title", data["title"] as? String ?: "琉璃映记")
+                putExtra("title", data["title"] as? String ?: "LumiArk")
                 putExtra("position", (data["position"] as? Number)?.toLong() ?: 0L)
                 putExtra("duration", (data["duration"] as? Number)?.toLong() ?: 0L)
                 putExtra("playing", true)
@@ -94,7 +94,7 @@ class PlaybackService : Service() {
         val position = (data["position"] as? Number)?.toLong() ?: 0L
         val duration = (data["duration"] as? Number)?.toLong() ?: 0L
         val rate = (data["rate"] as? Number)?.toFloat() ?: 1f
-        val title = data["title"] as? String ?: "琉璃映记"
+        val title = data["title"] as? String ?: "LumiArk"
         val next = data["next"] == true
         val previous = data["previous"] == true
         if (playing) focus()

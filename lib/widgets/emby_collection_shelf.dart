@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/emby_service.dart';
 import '../state/app_settings.dart';
-import 'bounce_tap.dart';
+import 'lumi_media.dart';
 class EmbyCollectionShelf extends StatefulWidget {
   final EmbyView view;
   final AppSettings settings;
@@ -77,7 +77,7 @@ class EmbyCollectionShelfState extends State<EmbyCollectionShelf> {
                       widget.view.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: titleColor, fontSize: 18, fontWeight: FontWeight.w800),
+                      style: TextStyle(color: titleColor, fontSize: 22, fontWeight: FontWeight.w700),
                     ),
                   ),
                   TextButton(
@@ -101,7 +101,7 @@ class EmbyCollectionShelfState extends State<EmbyCollectionShelf> {
             ),
             RepaintBoundary(
               child: SizedBox(
-                height: 214,
+                height: 244,
                 child: snap.connectionState == ConnectionState.waiting && items.isEmpty
                     ? const Center(
                         child: SizedBox(
@@ -118,87 +118,15 @@ class EmbyCollectionShelfState extends State<EmbyCollectionShelf> {
                         separatorBuilder: (_, __) => const SizedBox(width: 11),
                         itemBuilder: (_, i) {
                           final item = items[i];
-                          return BounceTap(
-                            enabled: s.springMotion,
+                          return SizedBox(width: 124, child: LumiPosterCard(
+                            image: EmbyService.imageUrl(s.embyServerUrl, item.id),
+                            title: item.displayTitle,
+                            subtitle: item.productionYear > 0 ? item.productionYear.toString() : null,
+                            tag: item.episodeCount > 0 ? '${item.episodeCount} 集' :
+                              item.communityRating > 0 ? '★ ${item.communityRating.toStringAsFixed(1)}' : null,
+                            heroTag: ('shelf', widget.view.id, item.id),
                             onTap: () => widget.onSelectItem(item),
-                            child: SizedBox(
-                              width: 114,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(13),
-                                    child: AspectRatio(
-                                      aspectRatio: 0.68,
-                                      child: Stack(
-                                        fit: StackFit.expand,
-                                        children: [
-                                          Hero(tag: ('shelf', widget.view.id, item.id), child: Image.network(
-                                            EmbyService.imageUrl(s.embyServerUrl, item.id),
-                                            fit: BoxFit.cover,
-                                            cacheWidth: 320,
-                                            errorBuilder: (_, __, ___) => Container(color: placeholderColor),
-                                          )),
-                                          if (item.communityRating > 0)
-                                            Positioned(
-                                              top: 6,
-                                              left: 6,
-                                              child: Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                decoration: BoxDecoration(
-                                                  color: Colors.black.withValues(alpha: 0.68),
-                                                  borderRadius: BorderRadius.circular(999),
-                                                ),
-                                                child: Text(
-                                                  item.communityRating.toStringAsFixed(1),
-                                                  style: const TextStyle(
-                                                    color: Colors.white,
-                                                    fontSize: 10.5,
-                                                    fontWeight: FontWeight.w800,
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          if (item.episodeCount > 0)
-                                            Positioned(
-                                              bottom: 6,
-                                              left: 6,
-                                              child: Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                                decoration: BoxDecoration(
-                                                  color: Colors.black.withValues(alpha: 0.68),
-                                                  borderRadius: BorderRadius.circular(999),
-                                                ),
-                                                child: Text(
-                                                  '${item.episodeCount} 集',
-                                                  style: const TextStyle(
-                                                    color: Colors.white,
-                                                    fontSize: 10.5,
-                                                    fontWeight: FontWeight.w700,
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    item.displayTitle,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: titleColor, fontSize: 12.5, fontWeight: FontWeight.w600),
-                                  ),
-                                  if (item.productionYear > 0)
-                                    Text(
-                                      '${item.productionYear}',
-                                      style: TextStyle(color: subColor, fontSize: 11),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          );
+                          ));
                         },
                       ),
               ),

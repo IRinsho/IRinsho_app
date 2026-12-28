@@ -80,7 +80,7 @@ jobs:
       - name: Ensure network permission, app label and URL queries in AndroidManifest
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
-          sed -i 's/android:label="[^"]*"/android:label="琉璃映记"/' "$MANIFEST"
+          sed -i 's/android:label="[^"]*"/android:label="LumiArk"/' "$MANIFEST"
           if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
             sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' "$MANIFEST"
           fi
@@ -280,7 +280,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.build-apk.outputs.tag }}
-          name: 琉璃映记 LumiArk ${{ needs.build-apk.outputs.tag }}
+          name: LumiArk ${{ needs.build-apk.outputs.tag }}
           make_latest: "true"
           body_path: RELEASE_NOTES.md
           generate_release_notes: true

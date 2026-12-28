@@ -41,6 +41,8 @@ class AppSettings extends ChangeNotifier {
   static const _kCarouselIntervalSec = 'ir_carousel_interval_sec';
   static const _kCarouselViewId = 'ir_carousel_view_id';
   static const _kCarouselViewName = 'ir_carousel_view_name';
+  static const _kArtworkMode = 'lumiark_artwork_mode';
+  static const _kArtworkColor = 'lumiark_artwork_color';
 
   ThemeMode _themeMode = ThemeMode.dark;
   double _glassBlur = 20;
@@ -73,7 +75,9 @@ class AppSettings extends ChangeNotifier {
 
   int _carouselSource = 0;
   int _carouselCount = 5;
-  int _carouselIntervalSec = 5;
+  int _carouselIntervalSec = 0;
+  String _artworkMode = 'auto';
+  int _artworkColor = 0xFF7775FF;
   String _carouselViewId = '';
   String _carouselViewName = '';
 
@@ -109,6 +113,8 @@ class AppSettings extends ChangeNotifier {
   int get carouselSource => _carouselSource;
   int get carouselCount => _carouselCount;
   int get carouselIntervalSec => _carouselIntervalSec;
+  String get artworkMode => _artworkMode;
+  int get artworkColor => _artworkColor;
   String get carouselViewId => _carouselViewId;
   String get carouselViewName => _carouselViewName;
 
@@ -204,10 +210,23 @@ class AppSettings extends ChangeNotifier {
     _subOverrideAss = prefs.getBool(_kSubOverrideAss) ?? false;
     _carouselSource = (prefs.getInt(_kCarouselSource) ?? 0).clamp(0, 4);
     _carouselCount = (prefs.getInt(_kCarouselCount) ?? 5).clamp(3, 10);
-    _carouselIntervalSec = (prefs.getInt(_kCarouselIntervalSec) ?? 5).clamp(3, 15);
+    final interval = prefs.getInt(_kCarouselIntervalSec) ?? 0;
+    _carouselIntervalSec = interval == 0 ? 0 : interval.clamp(3, 15);
     _carouselViewId = prefs.getString(_kCarouselViewId) ?? '';
     _carouselViewName = prefs.getString(_kCarouselViewName) ?? '';
+    _artworkMode = prefs.getString(_kArtworkMode) ?? 'auto';
+    _artworkColor = prefs.getInt(_kArtworkColor) ?? 0xFF7775FF;
     notifyListeners();
+  }
+
+  Future<void> setArtworkAppearance(String mode, {int? color}) async {
+    if (!['auto', 'brand', 'neutral', 'custom'].contains(mode)) return;
+    _artworkMode = mode;
+    if (color != null) _artworkColor = color;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kArtworkMode, _artworkMode);
+    await prefs.setInt(_kArtworkColor, _artworkColor);
   }
 
   Future<void> recordRecentNote(String id) async {
@@ -444,7 +463,7 @@ class AppSettings extends ChangeNotifier {
   }
 
   Future<void> setCarouselIntervalSec(int seconds) async {
-    _carouselIntervalSec = seconds.clamp(3, 15);
+    _carouselIntervalSec = seconds == 0 ? 0 : seconds.clamp(3, 15);
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kCarouselIntervalSec, _carouselIntervalSec);

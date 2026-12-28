@@ -12,7 +12,7 @@ class BounceTap extends StatefulWidget {
     required this.child,
     this.onTap,
     this.enabled = true,
-    this.pressedScale = 0.96,
+    this.pressedScale = 0.98,
     this.borderRadius,
   });
 
@@ -38,8 +38,8 @@ class _BounceTapState extends State<BounceTap> {
       onTap: widget.onTap,
       child: AnimatedScale(
         scale: _down ? widget.pressedScale : 1.0,
-        duration: Duration(milliseconds: widget.enabled ? (_down ? 90 : 320) : 0),
-        curve: _down ? Curves.easeOut : Curves.easeOutBack,
+        duration: Duration(milliseconds: widget.enabled && !MediaQuery.disableAnimationsOf(context) ? 140 : 0),
+        curve: Curves.easeOutCubic,
         child: widget.child,
       ),
     );
