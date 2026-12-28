@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/secret_store.dart';
+
 class AppSettings extends ChangeNotifier {
+  final themeChanges = ValueNotifier<ThemeMode>(ThemeMode.dark);
+  final chromeChanges = ValueNotifier<int>(0);
   static const _kTheme = 'ir_theme_mode';
   static const _kBlur = 'ir_glass_blur';
   static const _kSpring = 'ir_spring_motion';
@@ -187,16 +191,16 @@ class AppSettings extends ChangeNotifier {
     _recentNoteId = prefs.getString(_kRecentNote) ?? '';
     _customSyncUrl = prefs.getString(_kSyncUrl) ?? '';
     _embyServerUrl = prefs.getString(_kEmbyUrl) ?? '';
-    _embyApiKey = prefs.getString(_kEmbyKey) ?? '';
+    _embyApiKey = await SecretStore.read(_kEmbyKey, prefs);
     _embyUserId = prefs.getString(_kEmbyUser) ?? '';
     _embyAnimeOnly = prefs.getBool(_kEmbyAnimeOnly) ?? true;
-    _bangumiToken = prefs.getString(_kBgmToken) ?? '';
-    _tmdbApiKey = prefs.getString(_kTmdbKey) ?? '';
+    _bangumiToken = await SecretStore.read(_kBgmToken, prefs);
+    _tmdbApiKey = await SecretStore.read(_kTmdbKey, prefs);
     _danmakuEnabled = prefs.getBool(_kDanmakuEnabled) ?? true;
     _danmakuOpacity = (prefs.getDouble(_kDanmakuOpacity) ?? 0.88).clamp(0.25, 1.0);
     _danmakuFontScale = (prefs.getDouble(_kDanmakuFontScale) ?? 1.0).clamp(0.75, 1.5);
     _dandanAppId = prefs.getString(_kDandanAppId) ?? '';
-    _dandanAppSecret = prefs.getString(_kDandanAppSecret) ?? '';
+    _dandanAppSecret = await SecretStore.read(_kDandanAppSecret, prefs);
     _customSourceUrl = prefs.getString(_kCustomSourceUrl) ?? '';
     _animeSrTier = (prefs.getInt(_kAnimeSrTier) ?? 1).clamp(0, 4);
     _animeFirstPass = (prefs.getInt(_kAnimeFirstPass) ?? 0).clamp(0, 2);
@@ -216,6 +220,7 @@ class AppSettings extends ChangeNotifier {
     _carouselViewName = prefs.getString(_kCarouselViewName) ?? '';
     _artworkMode = prefs.getString(_kArtworkMode) ?? 'auto';
     _artworkColor = prefs.getInt(_kArtworkColor) ?? 0xFF7775FF;
+    themeChanges.value = _themeMode;
     notifyListeners();
   }
 
@@ -239,6 +244,7 @@ class AppSettings extends ChangeNotifier {
 
   Future<void> setThemeMode(ThemeMode mode) async {
     _themeMode = mode;
+    themeChanges.value = mode;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kTheme, mode.name);
@@ -246,6 +252,7 @@ class AppSettings extends ChangeNotifier {
 
   Future<void> setGlassBlur(double value) async {
     _glassBlur = value.clamp(0, 30);
+    chromeChanges.value++;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setDouble(_kBlur, _glassBlur);
@@ -253,6 +260,7 @@ class AppSettings extends ChangeNotifier {
 
   Future<void> setSpringMotion(bool value) async {
     _springMotion = value;
+    chromeChanges.value++;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kSpring, value);
@@ -277,24 +285,24 @@ class AppSettings extends ChangeNotifier {
     required String apiKey,
     required String userId,
   }) async {
+    await SecretStore.write(_kEmbyKey, apiKey.trim());
     _embyServerUrl = serverUrl.trim().replaceAll(RegExp(r'/+$'), '');
     _embyApiKey = apiKey.trim();
     _embyUserId = userId.trim();
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kEmbyUrl, _embyServerUrl);
-    await prefs.setString(_kEmbyKey, _embyApiKey);
     await prefs.setString(_kEmbyUser, _embyUserId);
   }
 
   Future<void> clearEmbyConfig() async {
+    await SecretStore.write(_kEmbyKey, '');
     _embyServerUrl = '';
     _embyApiKey = '';
     _embyUserId = '';
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kEmbyUrl);
-    await prefs.remove(_kEmbyKey);
     await prefs.remove(_kEmbyUser);
   }
 
@@ -306,17 +314,15 @@ class AppSettings extends ChangeNotifier {
   }
 
   Future<void> setBangumiToken(String token) async {
+    await SecretStore.write(_kBgmToken, token.trim());
     _bangumiToken = token.trim();
     notifyListeners();
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kBgmToken, _bangumiToken);
   }
 
   Future<void> setTmdbApiKey(String key) async {
+    await SecretStore.write(_kTmdbKey, key.trim());
     _tmdbApiKey = key.trim();
     notifyListeners();
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kTmdbKey, _tmdbApiKey);
   }
 
   Future<void> setDanmakuEnabled(bool value) async {
@@ -344,12 +350,12 @@ class AppSettings extends ChangeNotifier {
     required String appId,
     required String appSecret,
   }) async {
+    await SecretStore.write(_kDandanAppSecret, appSecret.trim());
     _dandanAppId = appId.trim();
     _dandanAppSecret = appSecret.trim();
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kDandanAppId, _dandanAppId);
-    await prefs.setString(_kDandanAppSecret, _dandanAppSecret);
   }
 
   Future<void> setCustomSourceUrl(String url) async {

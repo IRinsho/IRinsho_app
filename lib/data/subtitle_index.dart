@@ -13,6 +13,7 @@ class SubtitleCue {
 }
 
 class SubtitleIndex {
+  static final _cache = <String, List<SubtitleCue>>{};
   static Duration? _time(String raw) {
     final parts = raw.replaceAll(',', '.').split(':');
     if (parts.length != 2 && parts.length != 3) return null;
@@ -39,8 +40,13 @@ class SubtitleIndex {
     return File('${dir.path}/subtitle_${sha256.convert(utf8.encode(id))}.txt');
   }
   static Future<List<SubtitleCue>> load(String id) async {
+    final cached = _cache[id];
+    if (cached != null) return cached;
     final file = await _file(id);
-    return await file.exists() ? parse(await file.readAsString()) : [];
+    final cues = await file.exists() ? parse(await file.readAsString()) : <SubtitleCue>[];
+    if (_cache.length >= 32) _cache.remove(_cache.keys.first);
+    _cache[id] = cues;
+    return cues;
   }
   static Future<List<({String id, String title, SubtitleCue cue})>> searchAll(String query) async {
     if (query.trim().isEmpty) return [];
@@ -64,6 +70,7 @@ class SubtitleIndex {
     final cues = parse(source);
     if (cues.isEmpty) throw const FormatException('未找到 SRT 或 WebVTT 时间轴');
     await (await _file(id)).writeAsString(source, flush: true);
+    _cache.remove(id);
     final prefs = await SharedPreferences.getInstance();
     final ids = (prefs.getStringList('subtitle_index_items') ?? const []).toSet()..add(id);
     await prefs.setStringList('subtitle_index_items', ids.toList());

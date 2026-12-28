@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../data/archive_models.dart';
+import '../data/api_client.dart';
 import '../data/bangumi_service.dart';
 import '../data/custom_source_service.dart';
 import '../data/emby_service.dart';
@@ -29,43 +30,56 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
   String query = '';
   int category = 0, generation = 0;
   bool busy = false;
+  RequestScope? scope;
+  final Map<String, String> sourceStates = {};
   List<EmbyMediaItem> works = [];
   List<EmbyPerson> people = [];
   List<BangumiAnime> bgm = [];
   List<({String id, String title, SubtitleCue cue})> cues = [];
   @override
-  void dispose() { timer?.cancel(); controller.dispose(); super.dispose(); }
+  void dispose() { timer?.cancel(); scope?.close(); controller.dispose(); super.dispose(); }
 
   void _change(String value) {
     timer?.cancel();
+    scope?.close();
+    scope = null;
     final q = value.trim(), ticket = ++generation;
-    setState(() { query = q; busy = q.isNotEmpty; works = []; people = []; bgm = []; cues = []; });
+    setState(() { query = q; busy = q.isNotEmpty; works = []; people = []; bgm = []; cues = []; sourceStates.clear(); });
     if (q.isNotEmpty && !CustomSourceService.isDirectStreamUrl(q)) {
       timer = Timer(const Duration(milliseconds: 500), () => _search(q, ticket));
     } else if (busy) { setState(() => busy = false); }
   }
   Future<void> _search(String q, int ticket) async {
     final s = widget.settings;
-    await Future.wait<void>([
-      () async { try {
-        final result = await BangumiService.searchSubjects(q);
-        if (mounted && ticket == generation) setState(() => bgm = result);
-      } catch (_) {} }(),
-      () async { try {
-        final result = await SubtitleIndex.searchAll(q);
-        if (mounted && ticket == generation) setState(() => cues = result);
-      } catch (_) {} }(),
-      if (s.hasEmbyConfig) () async { try {
-        final result = await EmbyService.fetchLibrary(serverUrl: s.embyServerUrl, apiKey: s.embyApiKey,
-          userId: s.embyUserId, animeOnly: false, searchTerm: q);
-        if (mounted && ticket == generation) setState(() => works = result);
-      } catch (_) {} }(),
-      if (s.hasEmbyConfig) () async { try {
-        final result = await EmbyService.searchPeople(serverUrl: s.embyServerUrl, apiKey: s.embyApiKey,
-          userId: s.embyUserId, query: q);
-        if (mounted && ticket == generation) setState(() => people = result);
-      } catch (_) {} }(),
-    ]);
+    final request = RequestScope();
+    scope = request;
+    final tasks = <Future<void>>[];
+    bool current() => mounted && ticket == generation;
+    void add<T>(String name, Future<T> Function() fetch, void Function(T) apply) {
+      sourceStates[name] = '搜索中';
+      tasks.add(() async {
+        try {
+          final result = await fetch();
+          if (current()) setState(() { apply(result); sourceStates[name] = '完成'; });
+        } catch (_) {
+          if (current()) setState(() => sourceStates[name] = '失败');
+        }
+      }());
+    }
+    bool includes(int n) => category == 0 || category == n;
+    if (includes(1)) add('Bangumi', () => BangumiService.searchSubjects(q, client: request.client), (v) => bgm = v);
+    if (includes(3)) add('字幕', () => SubtitleIndex.searchAll(q), (v) => cues = v);
+    if (s.hasEmbyConfig && includes(1)) add('Emby 作品', () => EmbyService.fetchLibrary(
+      serverUrl: s.embyServerUrl, apiKey: s.embyApiKey, userId: s.embyUserId,
+      animeOnly: false, searchTerm: q, client: request.client), (v) => works = v);
+    if (s.hasEmbyConfig && includes(2)) add('Emby 人物', () => EmbyService.searchPeople(
+      serverUrl: s.embyServerUrl, apiKey: s.embyApiKey, userId: s.embyUserId,
+      query: q, client: request.client), (v) => people = v);
+    if (current()) setState(() {});
+    await Future.wait(tasks);
+    request.close();
+    if (identical(scope, request)) scope = null;
+    if (current()) setState(() => busy = false);
     if (mounted && ticket == generation) setState(() => busy = false);
   }
   void _detail(EmbyMediaItem item) => Navigator.of(context).push(MaterialPageRoute<void>(
@@ -136,8 +150,16 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
           prefixIcon: const Icon(Icons.search), suffixIcon: IconButton(icon: const Icon(Icons.clear), onPressed: () { controller.clear(); _change(''); })))),
       SingleChildScrollView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
         for (var i = 0; i < 5; i++) Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(
-          label: Text(['全部', '作品', '人物', '字幕', '手账'][i]), selected: category == i, onSelected: (_) => setState(() => category = i))),
+          label: Text(['全部', '作品', '人物', '字幕', '手账'][i]), selected: category == i, onSelected: (_) {
+            setState(() => category = i); _change(query);
+          })),
       ])),
+      if (sourceStates.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        child: Wrap(spacing: 12, runSpacing: 4, children: [
+          for (final entry in sourceStates.entries) Text('${entry.key} · ${entry.value}',
+            style: TextStyle(color: entry.value == '失败' ? Theme.of(context).colorScheme.error : null, fontSize: 12)),
+          if (sourceStates.containsValue('失败')) TextButton(onPressed: () => _change(query), child: const Text('重试')),
+        ])),
       if (busy) const LinearProgressIndicator(),
       Expanded(child: direct ? Center(child: FilledButton.icon(icon: const Icon(Icons.play_arrow), label: const Text('播放直链'),
         onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => PlayerPage(

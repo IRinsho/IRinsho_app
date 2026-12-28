@@ -1,6 +1,8 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+
+import 'user_collections_page.dart';
 import 'package:flutter/services.dart';
 
 import '../data/emby_service.dart';
@@ -121,8 +123,8 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
     final epCode = target.episodeCode;
     final displayTitle = epCode.isNotEmpty ? '$epCode · ${target.name}' : target.name;
     final backdrop = _item.hasBackdrop
-        ? EmbyService.backdropImageUrl(s.embyServerUrl, _item.id)
-        : EmbyService.imageUrl(s.embyServerUrl, _item.id);
+        ? EmbyService.backdropImageUrl(s.embyServerUrl, _item.id, tag: _item.backdropImageTag)
+        : EmbyService.imageUrl(s.embyServerUrl, _item.id, tag: _item.primaryImageTag);
     final fallbackLogo = EmbyService.resolveLogoUrl(s.embyServerUrl, _item);
     final activeSource = target.primarySource ?? _item.primarySource;
     final subStreams = (activeSource?.streams ?? const [])
@@ -307,6 +309,8 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                     ),
                   ],
                   Wrap(spacing: 8, children: [
+                    TextButton.icon(onPressed: () => addToCollection(context, s, _item),
+                      icon: const Icon(Icons.playlist_add_rounded), label: const Text('加入片单')),
                     TextButton.icon(onPressed: () async {
                       final added = await WatchPlan.toggle(_item);
                       if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(added ? '已加入观看计划' : '已移出观看计划')));

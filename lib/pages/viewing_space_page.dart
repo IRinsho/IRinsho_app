@@ -61,18 +61,20 @@ class _ViewingSpacePageState extends State<ViewingSpacePage> {
             FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('合并导入'))],
         )));
         if (ok != true) return;
-        await ViewingBackup.restore(data, restoreLayout: layout);
+        await ViewingBackup.restore(data, restoreLayout: layout,
+          server: widget.settings.embyServerUrl, user: widget.settings.embyUserId);
       } else {
         var direct = false;
         final ok = await showDialog<bool>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, update) => AlertDialog(
           title: const Text('导出本地备份'), content: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Text('包含观影记录、统计、首页布局和可用截图。截图总量超过 60 MB 时，后续截图会省略。'),
+            const Text('包含观影记录、统计、观看计划、当前服务器片单、首页布局和可用截图。截图总量超过 60 MB 时，后续截图会省略。'),
             CheckboxListTile(value: direct, onChanged: (v) => update(() => direct = v ?? false), title: const Text('包含直链地址（可能含令牌）')),
           ]), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
             FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('选择保存位置'))],
         )));
         if (ok != true) return;
-        await ViewingBackup.export(includeDirectUrls: direct);
+        await ViewingBackup.export(includeDirectUrls: direct,
+          server: widget.settings.embyServerUrl, user: widget.settings.embyUserId);
       }
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('备份操作失败，请检查文件和可用空间')));

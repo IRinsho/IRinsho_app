@@ -15,6 +15,7 @@ class _ArtworkDiagnosticsPageState extends State<ArtworkDiagnosticsPage> {
   late final Map<String, String> sources = Map.of(widget.sources);
   String? selected;
   ArtworkResult? result;
+  Color? overrideColor;
   int generation = 0;
   bool showGrid = false;
   final url = TextEditingController();
@@ -29,8 +30,10 @@ class _ArtworkDiagnosticsPageState extends State<ArtworkDiagnosticsPage> {
   Future<void> _load({bool refresh = false}) async {
     final ticket = ++generation;
     setState(() => result = null);
-    final r = await ArtworkColors.load(sources[selected] ?? '', refresh: refresh);
-    if (mounted && ticket == generation) setState(() => result = r);
+    final source = sources[selected] ?? '';
+    final r = await ArtworkColors.load(source, refresh: refresh, automatic: true);
+    final manual = await ArtworkColors.overrideColor(source);
+    if (mounted && ticket == generation) setState(() { result = r; overrideColor = manual; });
   }
   void _add() {
     final value = url.text.trim();
@@ -88,6 +91,7 @@ class _ArtworkDiagnosticsPageState extends State<ArtworkDiagnosticsPage> {
             value: showGrid, onChanged: (v) => setState(() => showGrid = v)),
           const SizedBox(height: 16),
           Text(result == null ? '正在提取色板…' : '${result!.status} · ${result!.milliseconds} ms', style: TextStyle(color: p.ink2)),
+          if (overrideColor != null) Text('当前手动颜色 · ${hex(overrideColor!)}', style: TextStyle(color: p.ink2)),
           if (palette != null) ...[
             const SizedBox(height: 12),
             Text('候选色 · 轻触可设为手动颜色', style: Theme.of(context).textTheme.titleMedium),

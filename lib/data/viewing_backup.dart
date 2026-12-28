@@ -7,9 +7,11 @@ import 'package:path_provider/path_provider.dart';
 import 'home_layout.dart';
 import 'local_documents.dart';
 import 'viewing_store.dart';
+import 'user_collections.dart';
+import 'watch_plan.dart';
 
 class ViewingBackup {
-  static Future<bool> export({bool includeDirectUrls = false}) async {
+  static Future<bool> export({bool includeDirectUrls = false, String server = '', String user = ''}) async {
     final store = ViewingStore.instance;
     final entries = <Map<String, dynamic>>[];
     var imageBytes = 0;
@@ -30,6 +32,8 @@ class ViewingBackup {
     }
     final bytes = utf8.encode(jsonEncode({'format': 'lumiark-backup', 'version': 1,
       'entries': entries, 'stats': store.stats.map((s) => s.toJson()).toList(),
+      if (server.isNotEmpty) 'collections': (await UserCollections.load(server, user)).map((c) => c.toJson()).toList(),
+      'watchPlan': await WatchPlan.load(),
       'layout': {'order': HomeLayout.instance.order, 'density': HomeLayout.instance.density}}));
     if (bytes.length > 100 * 1024 * 1024) throw StateError('备份超过 100 MB');
     return LocalDocuments.save(Uint8List.fromList(bytes), name: 'LumiArk-备份-${viewingDay(DateTime.now())}.json', mime: 'application/json');
@@ -45,7 +49,8 @@ class ViewingBackup {
     return data;
   }
 
-  static Future<void> restore(Map<String, dynamic> data, {required bool restoreLayout}) async {
+  static Future<void> restore(Map<String, dynamic> data, {required bool restoreLayout,
+    String server = '', String user = ''}) async {
     final entries = <ViewingEntry>[];
     final stats = <ViewingStat>[];
     final existing = ViewingStore.instance.entries.map((e) => e.id).toSet();
@@ -80,6 +85,25 @@ class ViewingBackup {
       on FormatException { continue; } on TypeError { continue; }
     }
     await ViewingStore.instance.merge(entries, stats);
+    if (server.isNotEmpty && data['collections'] is List) {
+      final collections = await UserCollections.load(server, user);
+      final ids = collections.map((c) => c.id).toSet();
+      for (final raw in (data['collections'] as List).whereType<Map>()) {
+        try {
+          final collection = UserCollection.fromJson(raw.cast<String, dynamic>());
+          if (ids.add(collection.id)) collections.add(collection);
+        } on TypeError { continue; }
+      }
+      await UserCollections.save(server, user, collections);
+    }
+    if (data['watchPlan'] is List) {
+      final plan = await WatchPlan.load();
+      final ids = plan.map((e) => e['id']).toSet();
+      for (final raw in (data['watchPlan'] as List).whereType<Map>()) {
+        if (raw['id'] is String && ids.add(raw['id'])) plan.add(raw.cast<String, dynamic>());
+      }
+      await WatchPlan.save(plan);
+    }
     final layout = data['layout'];
     if (restoreLayout && layout is Map) {
       final saved = (layout['order'] as List? ?? []).whereType<String>().where(HomeLayout.defaults.contains).toSet();

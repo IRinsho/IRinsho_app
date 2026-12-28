@@ -10,6 +10,11 @@ EmbyMediaItem episode(int season, int number, {int ticks = 0, bool played = fals
     });
 
 void main() {
+  test('unknown seasons appear before specials', () {
+    final groups = groupEpisodesBySeason([episode(0, 1), episode(-1, 1), episode(2, 1)]);
+    expect(groups.keys, [2, -1, 0]);
+    expect(seasonLabel(-1), '未分季');
+  });
   test('groups and sorts seasons, keeping specials last', () {
     final groups = groupEpisodesBySeason([
       episode(2, 2), episode(0, 1), episode(1, 2), episode(2, 1), episode(1, 1),

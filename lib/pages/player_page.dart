@@ -16,6 +16,7 @@ import '../data/emby_service.dart';
 import '../data/episode_seasons.dart';
 import '../data/playback_chapters.dart';
 import '../data/playback_preferences.dart';
+import '../data/playback_session.dart';
 import '../data/system_playback.dart';
 import '../data/viewing_store.dart';
 import '../state/app_settings.dart';
@@ -150,11 +151,15 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   bool _showEnhancePanel = false;
   String _preset = 'anime';
   Map<String, dynamic> _playPrefs = {};
-  bool _restoredTracks = false;
   Timer? _stallTimer, _retryTimer;
   int _retryCount = 0;
   bool _recovering = false, _closing = false;
   Duration _recoveryStart = Duration.zero;
+  final _session = PlaybackSession();
+  Future<void> _positionWrites = Future.value();
+  Future<void> _reports = Future.value();
+  bool _restoredAudio = false, _restoredSubtitle = false;
+  int _lastPositionPaint = -1;
   bool get _networkStream => _curStreamUrl.startsWith('https://') || _curStreamUrl.startsWith('http://');
   DateTime? _lastSystemUpdate;
   final Set<String> _resolvedPositions = {};
@@ -186,21 +191,21 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     return saved['id'] == id;
   }
   Future<bool> _restoreTracks(List<AudioTrack> audio, List<SubtitleTrack> subs) async {
-    if (_restoredTracks || (audio.isEmpty && subs.isEmpty)) return false;
-    _restoredTracks = true;
+    if (_restoredAudio && _restoredSubtitle) return false;
     final a = _playPrefs['audio'], sub = _playPrefs['subtitle'];
-    if (a is Map) {
+    if (!_restoredAudio && audio.isNotEmpty && a is Map) {
       final track = audio.where((t) => _matchesTrack(a, t.id, t.title, t.language)).firstOrNull;
-      if (track != null) await _player.setAudioTrack(track);
+      if (track != null) { _restoredAudio = true; await _player.setAudioTrack(track); }
     }
-    if (sub is Map) {
-      if (sub['id'] == 'no') { _autoPickedSub = true; await _player.setSubtitleTrack(SubtitleTrack.no()); return true; }
+    if (!_restoredSubtitle && sub is Map) {
+      if (sub['id'] == 'no') { _restoredSubtitle = true; _autoPickedSub = true; await _player.setSubtitleTrack(SubtitleTrack.no()); return true; }
       final track = subs.where((t) => _matchesTrack(sub, t.id, t.title, t.language)).firstOrNull;
-      if (track != null) { _autoPickedSub = true; await _player.setSubtitleTrack(track); return true; }
+      if (track != null) { _restoredSubtitle = true; _autoPickedSub = true; await _player.setSubtitleTrack(track); return true; }
       final external = _curEmbySubStreams.where((t) =>
         (sub['language'] as String? ?? '').isNotEmpty && t.language == sub['language'] &&
         ((sub['title'] as String? ?? '').isEmpty || t.displayTitle == sub['title'])).firstOrNull;
       if (external != null && widget.settings.hasEmbyConfig) {
+        _restoredSubtitle = true;
         final s = widget.settings;
         final url = EmbyService.subtitleStreamUrl(serverUrl: s.embyServerUrl, apiKey: s.embyApiKey,
           itemId: _curItemId, mediaSourceId: _curMediaSourceId, streamIndex: external.index, codec: external.codec);
@@ -236,7 +241,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   Future<void> _systemAction(String action, int position) async {
     if (!mounted || _closing) return;
     switch (action) {
-      case 'play': await _player.play(); break;
+      case 'play': _session.wantsPlayback = true; await _player.play(); break;
       case 'pause': _cancelRecovery(); await _player.pause(); break;
       case 'seek': await _player.seek(Duration(milliseconds: position.clamp(0, _duration.inMilliseconds))); break;
       case 'next': await _playNextEpisode(); break;
@@ -248,14 +253,16 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   }
 
   void _cancelRecovery() {
+    _session.wantsPlayback = false;
     _retryTimer?.cancel(); _stallTimer?.cancel();
     if (_retryCount > 0 && mounted) setState(() => _retryCount = 0);
   }
   Future<void> _togglePlayback() async {
-    if (_playing || _retryCount > 0) { _cancelRecovery(); await _player.pause(); }
-    else { await _player.play(); }
+    if (_playing || _retryCount > 0) { _cancelRecovery(); unawaited(SystemPlayback.userPaused()); await _player.pause(); }
+    else { _session.wantsPlayback = true; await _player.play(); }
   }
   Future<void> _manualRetry() async {
+    _session.wantsPlayback = true;
     _retryTimer?.cancel(); _stallTimer?.cancel();
     if (_recoveryStart == Duration.zero) _recoveryStart = _position;
     setState(() { _error = null; _retryCount = 1; _initialLoading = false; });
@@ -263,7 +270,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   }
 
   void _scheduleRecovery() {
-    if (!mounted || _closing || !_networkStream || _recovering || _retryTimer?.isActive == true) return;
+    if (!mounted || _closing || !_session.wantsPlayback || !_networkStream || _recovering || _retryTimer?.isActive == true) return;
     _stallTimer?.cancel();
     if (_retryCount >= 4) {
       setState(() { _error = '网络连接中断，请检查网络后重试。'; _initialLoading = false; });
@@ -275,17 +282,28 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     _retryTimer = Timer(Duration(seconds: delay), () => _recover());
   }
   Future<void> _recover() async {
-    if (!mounted || _closing) return;
+    if (!mounted || _closing || !_session.wantsPlayback || _recovering) return;
+    final ticket = _session.generation;
     _recovering = true;
+    var failed = false;
     try {
-      await _player.open(Media(_curStreamUrl, start: _recoveryStart), play: true);
-      await _applySubtitleProperties();
+      await _session.run(ticket, () async {
+        if (!mounted || !_session.wantsPlayback) return;
+        await _player.open(Media(_curStreamUrl, start: _recoveryStart), play: _session.wantsPlayback);
+        if (!mounted || !_session.isCurrent(ticket)) return;
+        if (!_session.wantsPlayback) await _player.pause();
+        await _applySubtitleProperties();
+      });
     } catch (_) {
+      failed = true;
+    } finally {
       _recovering = false;
+    }
+    if (!mounted || !_session.isCurrent(ticket) || !_session.wantsPlayback) return;
+    if (failed) {
       _scheduleRecovery();
       return;
     }
-    _recovering = false;
     _stallTimer?.cancel();
     _stallTimer = Timer(const Duration(seconds: 15), () {
       if (mounted && _retryCount > 0) _scheduleRecovery();
@@ -294,8 +312,9 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   Future<int> _resolveStart(int serverTicks, int localSeconds) async {
     if (widget.preferInitialPosition && _curItemId == widget.itemId) return serverTicks ~/ 10000000;
     final server = serverTicks ~/ 10000000;
-    if (server < 5) return localSeconds;
-    if (localSeconds < 5 || (server - localSeconds).abs() < 30 || _resolvedPositions.contains(_curItemId)) return server;
+    if (!PlaybackPosition.needsChoice(server, localSeconds) || _resolvedPositions.contains(_curItemId)) {
+      return PlaybackPosition.suggested(server, localSeconds);
+    }
     _resolvedPositions.add(_curItemId);
     if (!mounted) return server;
     return await showDialog<int>(context: context, builder: (ctx) => AlertDialog(
@@ -344,7 +363,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     ])));
   }
 
-  String get _resumeKey => 'ir_emby_pos_$_curItemId';
+  String get _resumeKey => PlaybackPosition.key(widget.settings.embyServerUrl, _curItemId);
+  String get _legacyResumeKey => 'ir_emby_pos_$_curItemId';
 
   void _beginWatch() {
     if (_foreground && _playing && !_buffering && _hasFirstFrame) _watchAnchor ??= DateTime.now();
@@ -585,7 +605,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       final ms = (result?['position'] as num?)?.toInt() ?? 0;
       if (ms > 0) {
         final position = Duration(milliseconds: ms);
-        await _persistPosition(_resumeKey, position, _duration);
+        await _persistPosition(_resumeKey, position, _duration, legacyKey: _legacyResumeKey);
         await _player.seek(position);
       }
     } catch (_) {
@@ -633,6 +653,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   }
 
   Future<void> _initPlayback() async {
+    final ticket = _session.generation;
     SystemPlayback.listen(_systemAction);
     await _loadPlaybackPrefs();
     if (!mounted) return;
@@ -660,7 +681,9 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       if (mounted) setState(() => _duration = d);
     });
     _bufSub = _player.stream.buffer.listen((b) {
-      if (mounted) setState(() => _buffered = b);
+      if (!mounted) return;
+      _buffered = b;
+      if (_showControls) setState(() {});
     });
     _player.stream.volume.listen((v) {
       if (mounted && _gestureMode != _GestureMode.volume) _volume = v.clamp(0, 100);
@@ -698,10 +721,17 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     });
     _posSub = _player.stream.position.listen((pos) {
       if (!mounted) return;
-      if (_error != null && pos > Duration.zero) {
+      final clearedError = _error != null && pos > Duration.zero;
+      if (clearedError) {
         _error = null;
       }
-      setState(() => _position = pos);
+      _position = pos;
+      final nearEnd = _duration > Duration.zero && _duration - pos <= const Duration(seconds: 15);
+      final paint = _showControls ? pos.inMilliseconds ~/ 250 : nearEnd ? pos.inSeconds : -1;
+      if (clearedError || paint != _lastPositionPaint) {
+        _lastPositionPaint = paint;
+        setState(() {});
+      }
       _systemUpdate();
       if (_retryCount > 0 && !_recovering && pos > _recoveryStart + const Duration(seconds: 5)) {
         _retryCount = 0;
@@ -716,7 +746,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       if (pos.inSeconds >= 5 && (pos.inSeconds - _lastReportedSec).abs() >= 15) {
         _lastReportedSec = pos.inSeconds;
         _reportProgressToEmby(isPaused: !_playing);
-        _persistPosition(_resumeKey, pos, _duration);
+        unawaited(_persistPosition(_resumeKey, pos, _duration, legacyKey: _legacyResumeKey).catchError((Object _) {}));
       }
     });
     _tracksSub = _player.stream.tracks.listen((tracks) async {
@@ -744,10 +774,11 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
 
     await _configureMpvProperties();
     await _player.setRate(_rate);
-    await _openCurrentMedia(serverTicks: widget.initialPositionTicks);
+    await _session.run(ticket, () => _openCurrentMedia(ticket, serverTicks: widget.initialPositionTicks));
   }
 
-  Future<void> _openCurrentMedia({int serverTicks = 0}) async {
+  Future<void> _openCurrentMedia(int ticket, {int serverTicks = 0}) async {
+    if (!mounted || !_session.isCurrent(ticket)) return;
     try {
       setState(() {
         _chapters = const [];
@@ -764,23 +795,32 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       });
       unawaited(_loadChapters());
       final prefs = await SharedPreferences.getInstance();
-      final savedSec = prefs.getInt(_resumeKey) ?? 0;
+      final savedSec = prefs.getInt(_resumeKey) ?? prefs.getInt('ir_emby_pos_$_curItemId') ?? 0;
       final seconds = await _resolveStart(serverTicks, savedSec);
+      if (!mounted || !_session.isCurrent(ticket)) return;
       final start = Duration(seconds: seconds);
       await _player.open(
         Media(_curStreamUrl, start: start.inSeconds >= 5 ? start : null),
-        play: true,
+        play: _session.wantsPlayback,
       );
+      if (!mounted || !_session.isCurrent(ticket)) return;
+      if (!_session.wantsPlayback) await _player.pause();
       await _applySubtitleProperties();
-    } catch (e) {
-      if (mounted) setState(() => _error = '播放初始化失败：$e');
+    } catch (_) {
+      if (mounted && _session.isCurrent(ticket)) setState(() => _error = '播放初始化失败，请检查片源或重试。');
     }
   }
 
   Future<void> _switchEpisode(EmbyMediaItem ep) async {
-    _retryTimer?.cancel(); _stallTimer?.cancel(); _retryCount = 0; _restoredTracks = false;
+    final ticket = _session.invalidate();
+    _session.wantsPlayback = true;
+    _retryTimer?.cancel(); _stallTimer?.cancel(); _retryCount = 0;
+    await _session.run(ticket, () async {
+    if (!mounted) return;
     _flushWatch();
     await _saveProgress(stopped: true);
+    if (!mounted || !_session.isCurrent(ticket)) return;
+    _restoredAudio = false; _restoredSubtitle = false;
     final url = EmbyService.streamUrl(
       serverUrl: widget.settings.embyServerUrl,
       apiKey: widget.settings.embyApiKey,
@@ -800,8 +840,9 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       _preloadedNextId = null;
       _lastReportedSec = -1;
     });
-    await _openCurrentMedia(serverTicks: ep.playbackPositionTicks);
-    _loadDanmakuAuto();
+    await _openCurrentMedia(ticket, serverTicks: ep.playbackPositionTicks);
+    if (mounted && _session.isCurrent(ticket)) _loadDanmakuAuto();
+    });
   }
 
   Future<void> _playNextEpisode() async {
@@ -856,34 +897,39 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     final s = widget.settings;
     if (!s.hasEmbyConfig || _curItemId.startsWith('direct_') || _position <= Duration.zero) return;
     final ticks = _position.inMicroseconds * 10;
-    EmbyService.reportPlaybackProgress(
-      serverUrl: s.embyServerUrl,
-      apiKey: s.embyApiKey,
-      itemId: _curItemId,
-      positionTicks: ticks,
-      isPaused: isPaused,
-      stopped: stopped,
-    );
+    final server = s.embyServerUrl, key = s.embyApiKey, item = _curItemId;
+    final report = _reports.then((_) => EmbyService.reportPlaybackProgress(
+      serverUrl: server, apiKey: key, itemId: item, positionTicks: ticks,
+      isPaused: isPaused, stopped: stopped,
+    ));
+    _reports = report.catchError((Object _) {});
   }
 
   Future<void> _saveProgress({bool stopped = false}) async {
     if (_position.inSeconds < 5) return;
-    final key = _resumeKey;
+    final key = _resumeKey, legacyKey = _legacyResumeKey;
     final position = _position;
     final duration = _duration;
     _reportProgressToEmby(isPaused: true, stopped: stopped);
-    await _persistPosition(key, position, duration);
+    await _persistPosition(key, position, duration, legacyKey: legacyKey);
   }
 
-  Future<void> _persistPosition(String key, Duration position, Duration duration) async {
-    final prefs = await SharedPreferences.getInstance();
-    if (duration.inSeconds > 0 && position.inSeconds >= duration.inSeconds - 15) {
-      await prefs.remove(key);
-      await prefs.remove(key + '_updated');
-    } else {
-      await prefs.setInt(key, position.inSeconds);
-      await prefs.setInt(key + '_updated', DateTime.now().millisecondsSinceEpoch);
-    }
+  Future<void> _persistPosition(String key, Duration position, Duration duration, {required String legacyKey}) {
+    final updated = DateTime.now().millisecondsSinceEpoch;
+    final write = _positionWrites.then((_) async {
+      final prefs = await SharedPreferences.getInstance();
+      if (duration.inSeconds > 0 && position.inSeconds >= duration.inSeconds - 15) {
+        await prefs.remove(key);
+        await prefs.remove(key + '_updated');
+      } else {
+        await prefs.setInt(key, position.inSeconds);
+        await prefs.setInt(key + '_updated', updated);
+      }
+      await prefs.remove(legacyKey);
+      await prefs.remove(legacyKey + '_updated');
+    });
+    _positionWrites = write.catchError((Object _) {});
+    return write;
   }
 
   void _flashHud(IconData icon, String text, {Duration duration = const Duration(milliseconds: 850)}) {
@@ -1596,6 +1642,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   @override
   void dispose() {
     _closing = true;
+    _session.invalidate();
     _stallTimer?.cancel(); _retryTimer?.cancel();
     unawaited(SystemPlayback.stop());
     _flushWatch();

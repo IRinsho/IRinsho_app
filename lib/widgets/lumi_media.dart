@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 
 import '../state/app_settings.dart';
@@ -18,12 +20,19 @@ class LumiFeatureArt extends StatelessWidget {
         child: AnimatedContainer(duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : LumiDesign.transition,
           color: Color.lerp(p.panel, accent, .14)!, child: url.isEmpty
           ? Center(child: Icon(Icons.movie_outlined, color: p.ink3, size: 36))
-          : Image.network(url, width: double.infinity, height: double.infinity,
-            fit: portrait ? BoxFit.contain : BoxFit.cover,
-            frameBuilder: (context, child, frame, sync) => sync ? child : AnimatedOpacity(
-              opacity: frame == null ? 0 : 1, duration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero : LumiDesign.standard, child: child),
-            errorBuilder: (_, __, ___) => Center(child: Icon(Icons.broken_image_outlined, color: p.ink3, size: 32)))),
+          : Stack(fit: StackFit.expand, children: [
+            if (portrait) ImageFiltered(
+              imageFilter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+              child: Image.network(url, fit: BoxFit.cover, cacheWidth: 480,
+                errorBuilder: (_, __, ___) => const SizedBox.shrink())),
+            if (portrait) const ColoredBox(color: Color(0x66000000)),
+            Image.network(url, width: double.infinity, height: double.infinity,
+              cacheWidth: portrait ? 480 : 960, fit: portrait ? BoxFit.contain : BoxFit.cover,
+              frameBuilder: (context, child, frame, sync) => sync ? child : AnimatedOpacity(
+                opacity: frame == null ? 0 : 1, duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero : LumiDesign.standard, child: child),
+              errorBuilder: (_, __, ___) => Center(child: Icon(Icons.broken_image_outlined, color: p.ink3, size: 32))),
+          ])),
       ));
   }
 }

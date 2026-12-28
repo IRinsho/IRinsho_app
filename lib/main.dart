@@ -39,7 +39,7 @@ class IRinshoApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([settings, NavigationLayout.instance]),
+      listenable: Listenable.merge([settings.themeChanges, settings.chromeChanges, NavigationLayout.instance]),
       builder: (context, _) {
         return MaterialApp(
           title: 'LumiArk',

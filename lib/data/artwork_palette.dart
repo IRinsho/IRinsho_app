@@ -116,10 +116,24 @@ ArtworkPalette? extractArtworkPalette(ByteData pixels, int width, int height) {
   final total = centers.fold<double>(0, (sum, s) => sum + s.weight);
   double rank(_Sample s) {
     final chroma = math.sqrt(s.a*s.a + s.b*s.b);
-    final extreme = s.l < .13 || s.l > .96 ? .65 : 1.0;
-    return s.weight * (1 + math.min(.45, chroma * 2.5)) * extreme;
+    final extreme = s.l < .13 || s.l > .96 ? .55 : 1.0;
+    return s.weight * (1 + math.min(.55, chroma * 3)) * extreme;
   }
   centers.sort((a,b) => rank(b).compareTo(rank(a)));
+  double chroma(_Sample s) => math.sqrt(s.a*s.a + s.b*s.b);
+  // A neutral background can dominate the frame while a substantial colored
+  // subject provides a more useful accent. Preserve genuinely monochrome art.
+  final first = centers.first;
+  if (chroma(first) < .045 || first.l < .13 || first.l > .96) {
+    final colored = centers.where((s) => chroma(s) >= .075 &&
+      s.l >= .18 && s.l <= .92 && s.weight / total >= .12).toList()
+      ..sort((a, b) => rank(b).compareTo(rank(a)));
+    if (colored.isNotEmpty) {
+      final selected = colored.first;
+      centers.remove(selected);
+      centers.insert(0, selected);
+    }
+  }
   return ArtworkPalette(centers.map((s) => s.color).toList(), (centers.first.weight / total).clamp(0.0, 1.0));
 }
 

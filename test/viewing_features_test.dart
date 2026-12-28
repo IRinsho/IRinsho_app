@@ -31,12 +31,12 @@ void main() {
   test('viewing entries and statistics persist locally', () async {
     SharedPreferences.setMockInitialValues({});
     final store = ViewingStore.instance;
-    await store.load();
+    await store.load(usePreferences: true);
     await store.add(ViewingEntry(id: 'one', itemId: 'item', title: 'Episode', series: 'Series',
       kind: 'journal', createdAt: DateTime(2026, 1, 2), positionMs: 1234, note: 'note', rating: 4));
     await store.record(itemId: 'item', title: 'Episode', series: 'Series', seconds: 20,
       genres: ['动画'], date: DateTime(2026, 1, 2));
-    await store.load();
+    await store.load(usePreferences: true);
     expect(store.entries.single.note, 'note');
     expect(store.stats.single.seconds, 20);
     expect(store.stats.single.genres, ['动画']);

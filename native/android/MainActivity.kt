@@ -25,6 +25,7 @@ class MainActivity : FlutterActivity() {
         playback.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
+                    "userPaused" -> { PlaybackService.cancelFocusResume(); result.success(null) }
                     "update" -> { PlaybackService.update(this, call.arguments as Map<*, *>); result.success(null) }
                     "stop" -> { PlaybackService.stop(this); result.success(null) }
                     "display" -> {

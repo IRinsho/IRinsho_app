@@ -1,12 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'archive_models.dart';
+import 'api_client.dart';
 
 class ArchiveRepo {
   static const _cacheKey = 'irinsho_archive_json_v1';
@@ -36,12 +35,12 @@ class ArchiveRepo {
     }
 
     final uri = Uri.tryParse(url);
-    if (uri == null || !uri.hasScheme) {
-      throw Exception('同步地址格式不正确：$url');
+    if (uri == null || !['http', 'https'].contains(uri.scheme) || uri.host.isEmpty || uri.userInfo.isNotEmpty) {
+      throw Exception('同步地址格式不正确，请使用 HTTP 或 HTTPS 地址');
     }
 
     try {
-      final res = await http.get(uri).timeout(const Duration(seconds: 15));
+      final res = await ApiClient.get(uri, maxBytes: 16 * 1024 * 1024);
       if (res.statusCode == 404) {
         throw Exception(
           '远程返回 404：网页仓库可能还没提交并推送 public/data/archive.json',
@@ -58,8 +57,8 @@ class ArchiveRepo {
       return data;
     } on TimeoutException {
       throw Exception('连接超时，请检查网络或稍后重试');
-    } on SocketException {
-      throw Exception('无法连接服务器，请检查手机网络状态');
+    } on ApiFailure {
+      rethrow;
     } on FormatException {
       throw Exception('返回的数据不是有效的 JSON 格式');
     }

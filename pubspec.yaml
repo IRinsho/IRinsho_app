@@ -1,7 +1,7 @@
 name: irinsho_app
 description: LumiArk 个人数字档案与 Emby、Bangumi 影音客户端
 publish_to: 'none'
-version: 0.11.0+25
+version: 0.12.0+33
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -12,6 +12,8 @@ dependencies:
   http: ^1.2.2
   crypto: ^3.0.6
   shared_preferences: ^2.3.3
+  sqflite: ^2.4.2
+  flutter_secure_storage: ^9.2.4
   flutter_markdown: ^0.7.4+3
   markdown: ^7.2.2
   flutter_math_fork: ^0.7.3
@@ -26,6 +28,7 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^4.0.0
+  sqflite_common_ffi: ^2.3.4
 
 flutter:
   uses-material-design: true

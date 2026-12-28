@@ -40,6 +40,24 @@ if "xyz.irinsho.irinsho_app.NativeHdrActivity" not in text:
     </application>""")
 manifest.write_text(text, encoding="utf-8")
 
+# Android Keystore keys cannot be restored on a different device. Exclude
+# encrypted preferences from cloud backup and device transfers.
+xml_dir = root / "app/src/main/res/xml"
+xml_dir.mkdir(parents=True, exist_ok=True)
+exclusions = '<exclude domain="sharedpref" path="FlutterSecureStorage.xml" />'
+(xml_dir / "lumiark_backup.xml").write_text(
+    f'<?xml version="1.0" encoding="utf-8"?>\n<full-backup-content>{exclusions}</full-backup-content>\n',
+    encoding="utf-8")
+(xml_dir / "lumiark_data_extraction.xml").write_text(
+    f'<?xml version="1.0" encoding="utf-8"?>\n<data-extraction-rules><cloud-backup>{exclusions}</cloud-backup>'
+    f'<device-transfer>{exclusions}</device-transfer></data-extraction-rules>\n', encoding="utf-8")
+text = manifest.read_text(encoding="utf-8")
+if "android:fullBackupContent" not in text:
+    text = text.replace("<application", '<application android:fullBackupContent="@xml/lumiark_backup"', 1)
+if "android:dataExtractionRules" not in text:
+    text = text.replace("<application", '<application android:dataExtractionRules="@xml/lumiark_data_extraction"', 1)
+manifest.write_text(text, encoding="utf-8")
+
 gradle = root / "app/build.gradle.kts"
 if not gradle.exists():
     raise RuntimeError("Expected Kotlin Gradle build file")

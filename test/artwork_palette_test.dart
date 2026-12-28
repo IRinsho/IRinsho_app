@@ -6,6 +6,19 @@ import 'package:irinsho_app/data/artwork_palette.dart';
 import 'package:irinsho_app/theme/ir_theme.dart';
 
 void main() {
+  test('a substantial colored subject can outrank a neutral background', () {
+    final pixels = ByteData(20 * 20 * 4);
+    for (var i = 0; i < 400; i++) {
+      final x = i % 20, y = i ~/ 20;
+      final subject = x >= 5 && x < 15 && y >= 5 && y < 15;
+      pixels.setUint8(i * 4, subject ? 210 : 170);
+      pixels.setUint8(i * 4 + 1, subject ? 35 : 170);
+      pixels.setUint8(i * 4 + 2, subject ? 45 : 170);
+      pixels.setUint8(i * 4 + 3, 255);
+    }
+    final color = extractArtworkPalette(pixels, 20, 20)!.dominant;
+    expect(color.r, greaterThan(color.g));
+  });
   test('transparent images have no palette', () {
     expect(extractArtworkPalette(ByteData(16), 2, 2), isNull);
     expect(extractArtworkPalette(ByteData(3), 1, 1), isNull);

@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'api_client.dart';
+
 class BangumiAnime {
   final int id;
   final String name;
@@ -105,15 +107,16 @@ class BangumiService {
   }
 
   /// 搜索 Bangumi 动画条目（优先 v0 POST 接口，失败或无结果自动回退旧版 GET 搜索接口）
-  static Future<List<BangumiAnime>> searchSubjects(String keyword) async {
+  static Future<List<BangumiAnime>> searchSubjects(String keyword, {http.Client? client}) async {
     final q = keyword.trim();
     if (q.isEmpty) return const [];
 
     try {
       final v0Uri = Uri.https('api.bgm.tv', '/v0/search/subjects', {'limit': '24'});
-      final res = await http
+      final res = await ApiClient
           .post(
             v0Uri,
+            client: client,
             headers: {
               ..._headers,
               'Content-Type': 'application/json',
@@ -137,6 +140,8 @@ class BangumiService {
             .toList();
         if (hits.isNotEmpty) return hits;
       }
+    } on ApiFailure {
+      if (client != null) rethrow;
     } catch (_) {
       // 自动回退到兼容 GET 接口
     }
@@ -147,7 +152,7 @@ class BangumiService {
       {'type': '2', 'responseGroup': 'large', 'max_results': '24'},
     );
     try {
-      final res = await http.get(legacyUri, headers: _headers).timeout(const Duration(seconds: 12));
+      final res = await ApiClient.get(legacyUri, headers: _headers, client: client);
       if (res.statusCode != 200) {
         throw Exception('Bangumi 搜索失败（HTTP ${res.statusCode}）');
       }

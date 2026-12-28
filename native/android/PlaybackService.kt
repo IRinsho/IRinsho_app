@@ -19,6 +19,7 @@ import android.os.IBinder
 /** System controls for the Flutter/libmpv player. No stream URLs are passed here. */
 class PlaybackService : Service() {
     companion object {
+        fun cancelFocusResume() { instance?.resumeAfterFocus = false }
         private const val CHANNEL = "media_playback"
         private const val NOTIFICATION = 4816
         var emit: ((String, Long) -> Unit)? = null
@@ -61,8 +62,8 @@ class PlaybackService : Service() {
         session = MediaSession(this, "LumiArk").apply {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() { emit?.invoke("play", 0) }
-                override fun onPause() { emit?.invoke("pause", 0) }
-                override fun onStop() { emit?.invoke("pause", 0); stopSelf() }
+                override fun onPause() { resumeAfterFocus = false; emit?.invoke("pause", 0) }
+                override fun onStop() { resumeAfterFocus = false; emit?.invoke("pause", 0); stopSelf() }
                 override fun onSeekTo(pos: Long) { emit?.invoke("seek", pos) }
                 override fun onSkipToNext() { emit?.invoke("next", 0) }
                 override fun onSkipToPrevious() { emit?.invoke("previous", 0) }
@@ -74,8 +75,8 @@ class PlaybackService : Service() {
                 NotificationChannel(CHANNEL, "媒体播放", NotificationManager.IMPORTANCE_LOW))
         }
     }
-    private fun focus() {
-        if (hasFocus) return
+    private fun focus(): Boolean {
+        if (hasFocus) return true
         val result = if (Build.VERSION.SDK_INT >= 26) {
             val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
@@ -88,6 +89,7 @@ class PlaybackService : Service() {
             audio.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
         }
         hasFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        return hasFocus
     }
     private fun applyState(data: Map<*, *>) {
         val playing = data["playing"] == true
@@ -97,7 +99,7 @@ class PlaybackService : Service() {
         val title = data["title"] as? String ?: "LumiArk"
         val next = data["next"] == true
         val previous = data["previous"] == true
-        if (playing) focus()
+        if (playing && !focus()) emit?.invoke("pause", 0)
         val actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
             PlaybackState.ACTION_SEEK_TO or (if (next) PlaybackState.ACTION_SKIP_TO_NEXT else 0L) or
             (if (previous) PlaybackState.ACTION_SKIP_TO_PREVIOUS else 0L)

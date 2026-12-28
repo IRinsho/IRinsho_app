@@ -10,9 +10,11 @@ import '../data/bangumi_service.dart';
 import '../data/archive_models.dart';
 import 'global_search_page.dart';
 import '../data/home_layout.dart';
+import '../data/continue_preferences.dart';
 import 'home_layout_page.dart';
 import 'watch_calendar_page.dart';
 import 'watch_plan_page.dart';
+import 'user_collections_page.dart';
 import '../data/custom_source_service.dart';
 import '../data/emby_service.dart';
 import '../data/episode_seasons.dart';
@@ -46,6 +48,8 @@ class AnimePage extends StatefulWidget {
 
 class _AnimePageState extends State<AnimePage> {
   int _tab = 0; // 0=首页, 1=收藏, 2=服务器, 3=我的
+  final Set<int> _visitedTabs = {0};
+  void _selectTab(int tab) => setState(() { _visitedTabs.add(tab); _tab = tab; });
 
   // Hero carousel state
   final PageController _heroController = PageController();
@@ -66,12 +70,44 @@ class _AnimePageState extends State<AnimePage> {
   // Emby state & caches (prevents re-fetching & reduces jank on tab switch)
   List<EmbyMediaItem> _embyItems = const [];
   List<EmbyMediaItem> _resumeItems = const [];
+  List<EmbyMediaItem> _nextUpItems = const [];
+  Set<String> _hiddenContinue = {};
+  List<EmbyMediaItem> get _continueItems {
+    final seen = <String>{};
+    return [..._resumeItems, ..._nextUpItems]
+      .where((e) => !_hiddenContinue.contains(e.id) && seen.add(e.id)).toList();
+  }
   List<EmbyMediaItem> _favorites = const [];
   List<EmbyView> _views = const [];
   final Map<String, List<EmbyMediaItem>> _viewItemsCache = {};
   List<EmbyMediaItem> _carouselViewItems = const [];
   int _pingMs = -1;
   bool _embyLoading = false;
+  int _embyRequest = 0;
+  String _embyError = '';
+  late String _serverConfiguration;
+  String get _configuration => [
+    widget.settings.embyServerUrl, widget.settings.embyApiKey,
+    widget.settings.embyUserId, widget.settings.embyAnimeOnly,
+  ].join('|');
+
+  void _settingsChanged() {
+    if (!mounted) return;
+    final next = _configuration;
+    if (next != _serverConfiguration) {
+      _serverConfiguration = next;
+      _embyRequest++;
+      setState(() {
+        _embyItems = const []; _resumeItems = const []; _nextUpItems = const []; _hiddenContinue = {};
+        _favorites = const [];
+        _views = const []; _viewItemsCache.clear(); _carouselViewItems = const [];
+        _pingMs = -1; _embyError = ''; _embyLoading = false;
+      });
+      if (!widget.serverOnly && widget.settings.hasEmbyConfig) _loadEmbyAll();
+    }
+    _startHeroTimer();
+    if (mounted) setState(() {});
+  }
 
   bool get _isDark => Theme.of(context).brightness == Brightness.dark;
   IrPalette get _palette => _isDark ? IrPalette.dark : IrPalette.light;
@@ -83,6 +119,8 @@ class _AnimePageState extends State<AnimePage> {
   @override
   void initState() {
     super.initState();
+    _serverConfiguration = _configuration;
+    widget.settings.addListener(_settingsChanged);
     if (widget.serverOnly) {
       final s = widget.settings;
       if (s.hasEmbyConfig) {
@@ -105,6 +143,7 @@ class _AnimePageState extends State<AnimePage> {
 
   @override
   void dispose() {
+    widget.settings.removeListener(_settingsChanged);
     _heroTimer?.cancel();
     _heroController.dispose();
     super.dispose();
@@ -176,8 +215,8 @@ class _AnimePageState extends State<AnimePage> {
       for (final item in list) {
         if (slides.length >= limit) break;
         final img = item.hasBackdrop
-            ? EmbyService.backdropImageUrl(s.embyServerUrl, item.id)
-            : EmbyService.imageUrl(s.embyServerUrl, item.id);
+            ? EmbyService.backdropImageUrl(s.embyServerUrl, item.id, tag: item.backdropImageTag)
+            : EmbyService.imageUrl(s.embyServerUrl, item.id, tag: item.primaryImageTag);
         slides.add(_HeroSlide(
           title: item.displayTitle,
           overview: item.overview,
@@ -271,44 +310,33 @@ class _AnimePageState extends State<AnimePage> {
   Future<void> _loadEmbyAll() async {
     final s = widget.settings;
     if (!s.hasEmbyConfig) return;
-    setState(() => _embyLoading = true);
-    try {
-      final results = await Future.wait([
-        EmbyService.fetchLibrary(
-          serverUrl: s.embyServerUrl,
-          apiKey: s.embyApiKey,
-          userId: s.embyUserId,
-          animeOnly: s.embyAnimeOnly,
-        ),
-        EmbyService.fetchResumeItems(
-          serverUrl: s.embyServerUrl,
-          apiKey: s.embyApiKey,
-          userId: s.embyUserId,
-        ),
-        EmbyService.fetchFavorites(
-          serverUrl: s.embyServerUrl,
-          apiKey: s.embyApiKey,
-          userId: s.embyUserId,
-        ),
-        EmbyService.fetchViews(
-          serverUrl: s.embyServerUrl,
-          apiKey: s.embyApiKey,
-          userId: s.embyUserId,
-        ),
-        EmbyService.pingServer(s.embyServerUrl, s.embyApiKey),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _embyItems = results[0] as List<EmbyMediaItem>;
-        _resumeItems = results[1] as List<EmbyMediaItem>;
-        _favorites = results[2] as List<EmbyMediaItem>;
-        _views = results[3] as List<EmbyView>;
-        _pingMs = results[4] as int;
-      });
-    } catch (_) {
-    } finally {
-      if (mounted) setState(() => _embyLoading = false);
+    final ticket = ++_embyRequest;
+    final server = s.embyServerUrl, key = s.embyApiKey, user = s.embyUserId;
+    bool current() => mounted && ticket == _embyRequest;
+    setState(() { _embyLoading = true; _embyError = ''; });
+    Future<void> load<T>(String label, Future<T> request, void Function(T) apply) async {
+      try {
+        final value = await request;
+        if (current()) setState(() => apply(value));
+      } catch (_) {
+        if (current()) setState(() => _embyError = '部分服务器内容加载失败 · $label');
+      }
     }
+    await Future.wait([
+      load('片库', EmbyService.fetchLibrary(serverUrl: server, apiKey: key, userId: user,
+        animeOnly: s.embyAnimeOnly), (v) => _embyItems = v),
+      load('继续播放', EmbyService.fetchResumeItems(serverUrl: server, apiKey: key, userId: user),
+        (v) => _resumeItems = v),
+      load('下一集', EmbyService.fetchNextUp(serverUrl: server, apiKey: key, userId: user),
+        (v) => _nextUpItems = v),
+      load('观看偏好', ContinuePreferences.load(server, user), (v) => _hiddenContinue = v),
+      load('收藏', EmbyService.fetchFavorites(serverUrl: server, apiKey: key, userId: user),
+        (v) => _favorites = v),
+      load('合集', EmbyService.fetchViews(serverUrl: server, apiKey: key, userId: user),
+        (v) => _views = v),
+      load('连接', EmbyService.pingServer(server, key), (v) => _pingMs = v),
+    ]);
+    if (current()) setState(() => _embyLoading = false);
   }
 
   void _openDetail(EmbyMediaItem item, {Object? heroTag}) {
@@ -319,6 +347,35 @@ class _AnimePageState extends State<AnimePage> {
     ).then((_) {
       if (widget.settings.hasEmbyConfig) _loadEmbyAll();
     });
+  }
+
+  Future<void> _continueActions(EmbyMediaItem item) async {
+    final action = await showModalBottomSheet<String>(context: context, builder: (ctx) => SafeArea(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        ListTile(title: Text(item.displayTitle), subtitle: Text(item.episodeCode)),
+        ListTile(leading: const Icon(Icons.info_outline), title: const Text('查看详情'),
+          onTap: () => Navigator.pop(ctx, 'detail')),
+        ListTile(leading: const Icon(Icons.check_circle_outline), title: const Text('标记已看'),
+          onTap: () => Navigator.pop(ctx, 'played')),
+        ListTile(leading: const Icon(Icons.visibility_off_outlined), title: const Text('从继续播放隐藏'),
+          onTap: () => Navigator.pop(ctx, 'hide')),
+      ])));
+    if (!mounted || action == null) return;
+    final s = widget.settings;
+    try {
+      if (action == 'detail') { _openDetail(item); return; }
+      if (action == 'played') {
+        await EmbyService.markPlayed(serverUrl: s.embyServerUrl, apiKey: s.embyApiKey,
+          userId: s.embyUserId, itemId: item.id);
+        if (mounted) await _loadEmbyAll();
+      } else if (action == 'hide') {
+        final hidden = {..._hiddenContinue, item.id};
+        await ContinuePreferences.save(s.embyServerUrl, s.embyUserId, hidden);
+        if (mounted) setState(() => _hiddenContinue = hidden);
+      }
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('操作失败，请重试')));
+    }
   }
 
   void _openWeekdayPage(BangumiDay day) {
@@ -465,11 +522,11 @@ class _AnimePageState extends State<AnimePage> {
   @override
   Widget build(BuildContext context) {
     if (widget.serverOnly) return Scaffold(backgroundColor: _pageBg, body: _buildServersTab());
-    final pages = [
-      _buildHomeTab(),
-      _buildFavoritesTab(),
-      _buildFavoritesTab(library: true),
-      _buildProfileSettingsTab(),
+    final pages = <Widget Function()>[
+      _buildHomeTab,
+      () => _buildFavoritesTab(),
+      () => _buildFavoritesTab(library: true),
+      _buildProfileSettingsTab,
     ];
 
     final p = IrPalette.of(context);
@@ -481,12 +538,18 @@ class _AnimePageState extends State<AnimePage> {
           Expanded(child: Text('番剧', style: Theme.of(context).textTheme.headlineMedium)),
           IconButton(tooltip: '全局搜索', onPressed: _openUnifiedSearch, icon: const Icon(Icons.search_rounded)),
           PopupMenuButton<int>(tooltip: '更多操作', icon: const Icon(Icons.more_horiz_rounded), onSelected: (v) async {
-            if (v == 0) { setState(() => _tab = 3); }
+            if (v == 0) { _selectTab(3); }
             if (v == 1) { Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => AnimePage(settings: widget.settings, serverOnly: true))); }
             if (v == 2) { await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const HomeLayoutPage())); if (mounted) setState(() {}); }
             if (v == 3) { await _openArtworkDiagnostics(); }
             if (v == 4) { _loadBangumi(); _loadEmbyAll(); }
             if (v == 5) { Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => WatchPlanPage(settings: widget.settings))); }
+            if (v == 6) {
+              final s = widget.settings;
+              await ContinuePreferences.save(s.embyServerUrl, s.embyUserId, {});
+              if (mounted) setState(() => _hiddenContinue = {});
+            }
+            if (v == 7) { Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => UserCollectionsPage(settings: widget.settings))); }
           }, itemBuilder: (_) => const [
             PopupMenuItem(value: 0, child: Text('番剧设置')),
             PopupMenuItem(value: 1, child: Text('服务器')),
@@ -494,12 +557,14 @@ class _AnimePageState extends State<AnimePage> {
             PopupMenuItem(value: 3, child: Text('海报取色诊断')),
             PopupMenuItem(value: 4, child: Text('刷新片库')),
             PopupMenuItem(value: 5, child: Text('观看计划')),
+            PopupMenuItem(value: 6, child: Text('恢复隐藏的继续播放')),
+            PopupMenuItem(value: 7, child: Text('自定义片单')),
           ]),
         ])),
         Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: Row(children: [
-          for (final entry in [(0, '推荐'), (1, '收藏'), (2, '片库')])
+          for (final entry in [ (0, '推荐'), (1, '收藏'), (2, '片库'), if (_tab == 3) (3, '设置') ])
             Padding(padding: const EdgeInsets.only(right: 24), child: Semantics(selected: _tab == entry.$1,
-              child: InkWell(onTap: () => setState(() => _tab = entry.$1), child: Padding(
+              child: InkWell(onTap: () => _selectTab(entry.$1), child: Padding(
                 padding: const EdgeInsets.only(top: 12), child: Column(children: [
                   Text(entry.$2, style: TextStyle(fontSize: 15, fontWeight: _tab == entry.$1 ? FontWeight.w700 : FontWeight.w500,
                     color: _tab == entry.$1 ? p.ink : p.ink2)),
@@ -509,7 +574,9 @@ class _AnimePageState extends State<AnimePage> {
                 ]))))),
         ])),
         Divider(height: 1, color: p.line),
-        Expanded(child: FadingIndexedStack(index: _tab, motion: widget.settings.springMotion, children: pages)),
+        Expanded(child: FadingIndexedStack(index: _tab, motion: widget.settings.springMotion, children: [
+          for (var i = 0; i < pages.length; i++) _visitedTabs.contains(i) ? pages[i]() : const SizedBox.shrink(),
+        ])),
       ])),
     );
   }
@@ -566,7 +633,8 @@ class _AnimePageState extends State<AnimePage> {
     ]);
     return Padding(padding: const EdgeInsets.fromLTRB(20, 20, 20, 0), child: Center(
       child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: LayoutBuilder(builder: (context, constraints) {
-        final split = item?.hasBackdrop != true && constraints.maxWidth >= 320 && MediaQuery.textScalerOf(context).scale(16) <= 20;
+        // Keep the same composition while swiping between portrait and wide art.
+        final split = constraints.maxWidth >= 620 && MediaQuery.textScalerOf(context).scale(16) <= 20;
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (split) Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(flex: 2, child: artwork(true)), const SizedBox(width: 16),
@@ -646,6 +714,7 @@ class _AnimePageState extends State<AnimePage> {
     final slides = _buildHeroSlides();
     final safeIndex = slides.isEmpty ? 0 : _heroIndex.clamp(0, slides.length - 1);
     final now = DateTime.now();
+    final continueItems = _continueItems;
     final resumeWidth = (MediaQuery.sizeOf(context).width * .74).clamp(220.0, 340.0);
     final candidates = <String, EmbyMediaItem>{for (final item in [..._embyItems, ..._favorites]) item.id: item};
     final daily = candidates.values.toList()..shuffle(math.Random(now.year * 1000 + now.difference(DateTime(now.year)).inDays));
@@ -653,10 +722,10 @@ class _AnimePageState extends State<AnimePage> {
     final sections = <String, List<Widget>>{
         'resume': <Widget>[
         // 2. 继续播放（读取 Emby 服务器 Resume）
-        if (_embyLoading && _resumeItems.isEmpty)
+        if (_embyLoading && continueItems.isEmpty)
           SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.fromLTRB(18, 20, 0, 0),
             child: MediaSkeleton(motion: s.springMotion))),
-        if (_resumeItems.isNotEmpty) ...[
+        if (continueItems.isNotEmpty) ...[
           SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.fromLTRB(18, 22, 18, 10),
@@ -665,20 +734,21 @@ class _AnimePageState extends State<AnimePage> {
           ),
           SliverToBoxAdapter(
             child: SizedBox(
-              height: resumeWidth * 9 / 16 + 68,
+              height: resumeWidth * 9 / 16 + 68 * (MediaQuery.textScalerOf(context).scale(16) / 16).clamp(1.0, 2.0),
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 18),
-                itemCount: _resumeItems.length,
+                itemCount: continueItems.length,
                 separatorBuilder: (_, __) => const SizedBox(width: 12),
                 itemBuilder: (_, i) {
-                  final item = _resumeItems[i];
+                  final item = continueItems[i];
                   final img = item.hasBackdrop
                       ? EmbyService.backdropImageUrl(s.embyServerUrl, item.id)
                       : EmbyService.imageUrl(s.embyServerUrl, item.id);
                   final remaining = ((item.runTimeTicks - item.playbackPositionTicks) / 600000000).ceil();
                   return GestureDetector(
                     onTap: () => _playResume(item),
+                    onLongPress: () => _continueActions(item),
                     child: SizedBox(
                       width: resumeWidth,
                       child: Column(
@@ -716,7 +786,9 @@ class _AnimePageState extends State<AnimePage> {
                           const SizedBox(height: 6),
                           Text(item.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _fgColor, fontSize: 13.5, fontWeight: FontWeight.w700)),
                           Text(item.episodeCode.isNotEmpty ? '${item.episodeCode} · ${item.name}' : item.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _subFgColor, fontSize: 11.5)),
-                          if (remaining > 0 && item.runTimeTicks > 0)
+                          if (item.playbackPositionTicks <= 0)
+                            Text('下一集', style: TextStyle(color: _subFgColor, fontSize: 11))
+                          else if (remaining > 0 && item.runTimeTicks > 0)
                             Text('剩余 $remaining 分钟', style: TextStyle(color: _subFgColor, fontSize: 11)),
                         ],
                       ),
@@ -885,6 +957,10 @@ class _AnimePageState extends State<AnimePage> {
     };
 
     return CustomScrollView(slivers: [
+      if (_embyError.isNotEmpty) SliverToBoxAdapter(child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+        child: Row(children: [Expanded(child: Text(_embyError, style: TextStyle(color: _subFgColor))),
+          TextButton(onPressed: _loadEmbyAll, child: const Text('重试'))]))),
       if (slides.isNotEmpty) SliverToBoxAdapter(child: _featured(slides, safeIndex))
       else SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(20), child:
         _bgmLoading || _embyLoading ? MediaSkeleton(motion: s.springMotion, hero: true)
@@ -928,11 +1004,11 @@ class _AnimePageState extends State<AnimePage> {
                       )
                     : GridView.builder(
                         padding: const EdgeInsets.fromLTRB(16, 4, 16, 114),
-                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 3,
+                        gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 160,
                           mainAxisSpacing: 14,
                           crossAxisSpacing: 10,
-                          childAspectRatio: 0.53,
+                          childAspectRatio: 0.53 / (MediaQuery.textScalerOf(context).scale(16) / 16).clamp(1.0, 2.0),
                         ),
                         itemCount: list.length,
                         itemBuilder: (_, i) {

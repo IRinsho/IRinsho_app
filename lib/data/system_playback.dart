@@ -22,6 +22,10 @@ class SystemPlayback {
     _channel.setMethodCallHandler(null);
     try { await _channel.invokeMethod<void>('stop'); } catch (_) {}
   }
+  static Future<void> userPaused() async {
+    if (!Platform.isAndroid) return;
+    try { await _channel.invokeMethod<void>('userPaused'); } catch (_) {}
+  }
   static Future<Map<String, dynamic>> display() async {
     if (!Platform.isAndroid) return {};
     try { return (await _channel.invokeMapMethod<String, dynamic>('display')) ?? {}; } catch (_) { return {}; }

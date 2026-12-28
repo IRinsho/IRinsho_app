@@ -11,7 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 class AppMeta {
   static const String version = String.fromEnvironment(
     'APP_VERSION',
-    defaultValue: '0.11.0',
+    defaultValue: '0.12.0',
   );
   static const int build = int.fromEnvironment(
     'APP_BUILD',

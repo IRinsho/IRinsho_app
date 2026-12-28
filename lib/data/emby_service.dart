@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
+import 'api_client.dart';
+
 class EmbyAuthResult {
   final String serverUrl;
   final String userId;
@@ -197,6 +199,8 @@ class EmbyMediaItem {
   final double communityRating;
   final bool hasPrimaryImage;
   final bool hasBackdrop;
+  final String primaryImageTag;
+  final String backdropImageTag;
   final bool hasLogo;
   final String parentLogoItemId;
   final bool isFavorite;
@@ -223,6 +227,8 @@ class EmbyMediaItem {
     required this.communityRating,
     required this.hasPrimaryImage,
     this.hasBackdrop = false,
+    this.primaryImageTag = '',
+    this.backdropImageTag = '',
     this.hasLogo = false,
     this.parentLogoItemId = '',
     this.isFavorite = false,
@@ -276,12 +282,14 @@ class EmbyMediaItem {
       type: json['Type'] as String? ?? '',
       overview: json['Overview'] as String? ?? '',
       indexNumber: (json['IndexNumber'] as num?)?.toInt() ?? 0,
-      parentIndexNumber: (json['ParentIndexNumber'] as num?)?.toInt() ?? 1,
+      parentIndexNumber: (json['ParentIndexNumber'] as num?)?.toInt() ?? -1,
       productionYear: (json['ProductionYear'] as num?)?.toInt() ?? 0,
       status: json['Status'] as String? ?? '',
       communityRating: (json['CommunityRating'] as num?)?.toDouble() ?? 0.0,
       hasPrimaryImage: tags.containsKey('Primary'),
       hasBackdrop: backdropTags.isNotEmpty,
+      primaryImageTag: tags['Primary'] as String? ?? '',
+      backdropImageTag: backdropTags.isNotEmpty ? backdropTags.first.toString() : '',
       hasLogo: tags.containsKey('Logo') || (json['ParentLogoImageTag'] as String? ?? '').isNotEmpty,
       parentLogoItemId: (json['ParentLogoItemId'] as String? ?? '').isNotEmpty
           ? json['ParentLogoItemId'] as String
@@ -301,11 +309,11 @@ class EmbyMediaItem {
 
 class EmbyService {
   static Future<List<EmbyPerson>> searchPeople({required String serverUrl, required String apiKey,
-    required String userId, required String query}) async {
+    required String userId, required String query, http.Client? client}) async {
     final uri = Uri.parse('${normalizeServer(serverUrl)}/Persons').replace(queryParameters: {
       'SearchTerm': query, 'Limit': '30', if (userId.isNotEmpty) 'UserId': userId,
     });
-    final res = await http.get(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 12));
+    final res = await ApiClient.get(uri, headers: _headers(apiKey), client: client);
     if (res.statusCode != 200) throw Exception('人物搜索失败');
     final data = jsonDecode(utf8.decode(res.bodyBytes)) as Map;
     return [for (final p in (data['Items'] as List? ?? []).whereType<Map>()) EmbyPerson.fromJson(p.cast<String, dynamic>())];
@@ -315,7 +323,7 @@ class EmbyService {
     required String userId, required String personId}) async {
     final uri = Uri.parse('${normalizeServer(serverUrl)}/Persons/${Uri.encodeComponent(personId)}/Credits')
       .replace(queryParameters: {if (userId.isNotEmpty) 'UserId': userId, 'Fields': 'Overview,Genres,MediaSources'});
-    final res = await http.get(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 12));
+    final res = await ApiClient.get(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 12));
     if (res.statusCode != 200) throw Exception('获取作品失败');
     final data = jsonDecode(utf8.decode(res.bodyBytes)) as Map;
     return [for (final p in (data['Items'] as List? ?? []).whereType<Map>()) EmbyMediaItem.fromJson(p.cast<String, dynamic>())];
@@ -362,7 +370,7 @@ class EmbyService {
     final base = normalizeServer(serverUrl);
     final uri = Uri.parse('$base/Users/AuthenticateByName');
     try {
-      final res = await http
+      final res = await ApiClient
           .post(
             uri,
             headers: _headers(''),
@@ -397,7 +405,7 @@ class EmbyService {
     if (base.isEmpty) return -1;
     final sw = Stopwatch()..start();
     try {
-      final res = await http
+      final res = await ApiClient
           .get(Uri.parse('$base/System/Ping'), headers: _headers(apiKey))
           .timeout(const Duration(seconds: 6));
       sw.stop();
@@ -415,7 +423,7 @@ class EmbyService {
   }) async {
     if (userId.isEmpty) return const [];
     final base = normalizeServer(serverUrl);
-    final res = await http
+    final res = await ApiClient
         .get(Uri.parse('$base/Users/$userId/Views'), headers: _headers(apiKey))
         .timeout(const Duration(seconds: 10));
     if (res.statusCode != 200) return const [];
@@ -439,17 +447,34 @@ class EmbyService {
       '$base/Users/$userId/Items/Resume?Recursive=true&Limit=$limit'
       '&Fields=Overview,CommunityRating,Genres,MediaSources',
     );
-    try {
-      final res = await http.get(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 12));
-      if (res.statusCode != 200) return const [];
-      final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
-      return (json['Items'] as List? ?? const [])
-          .whereType<Map>()
-          .map((e) => EmbyMediaItem.fromJson(e.cast<String, dynamic>()))
-          .toList();
-    } catch (_) {
-      return const [];
-    }
+    final res = await ApiClient.get(uri, headers: _headers(apiKey));
+    if (res.statusCode != 200) throw Exception('获取继续播放失败');
+    final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+    return (json['Items'] as List? ?? const [])
+        .whereType<Map>()
+        .map((e) => EmbyMediaItem.fromJson(e.cast<String, dynamic>()))
+        .toList();
+  }
+
+  static Future<List<EmbyMediaItem>> fetchNextUp({required String serverUrl, required String apiKey,
+    required String userId}) async {
+    if (userId.isEmpty) return const [];
+    final uri = Uri.parse('${normalizeServer(serverUrl)}/Shows/NextUp').replace(queryParameters: {
+      'UserId': userId, 'Limit': '16', 'Fields': 'Overview,Genres,MediaSources',
+    });
+    final res = await ApiClient.get(uri, headers: _headers(apiKey));
+    if (res.statusCode != 200) throw Exception('获取下一集失败');
+    final data = jsonDecode(utf8.decode(res.bodyBytes)) as Map;
+    return (data['Items'] as List? ?? const []).whereType<Map>()
+      .map((e) => EmbyMediaItem.fromJson(e.cast<String, dynamic>())).toList();
+  }
+
+  static Future<void> markPlayed({required String serverUrl, required String apiKey,
+    required String userId, required String itemId}) async {
+    if (userId.isEmpty) throw Exception('请先配置 Emby 用户');
+    final uri = Uri.parse('${normalizeServer(serverUrl)}/Users/${Uri.encodeComponent(userId)}/PlayedItems/${Uri.encodeComponent(itemId)}');
+    final res = await ApiClient.post(uri, headers: _headers(apiKey));
+    if (res.statusCode < 200 || res.statusCode >= 300) throw Exception('标记已看失败');
   }
 
   /// 读取收藏列表
@@ -465,7 +490,7 @@ class EmbyService {
       '&IncludeItemTypes=Series,Movie'
       '&Fields=Overview,CommunityRating,Genres,ProductionYear,ChildCount,RecursiveItemCount',
     );
-    final res = await http.get(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 12));
+    final res = await ApiClient.get(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 12));
     if (res.statusCode != 200) return const [];
     final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
     return (json['Items'] as List? ?? const [])
@@ -485,9 +510,9 @@ class EmbyService {
     final base = normalizeServer(serverUrl);
     final uri = Uri.parse('$base/Users/$userId/FavoriteItems/$itemId');
     if (favorite) {
-      await http.post(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 8));
+      await ApiClient.post(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 8));
     } else {
-      await http.delete(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 8));
+      await ApiClient.delete(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 8));
     }
   }
 
@@ -503,7 +528,7 @@ class EmbyService {
       '$base$path?Fields=Overview,CommunityRating,Genres,People,MediaSources,Status,ChildCount,RecursiveItemCount',
     );
     try {
-      final res = await http.get(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 12));
+      final res = await ApiClient.get(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 12));
       if (res.statusCode != 200) return null;
       final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
       return EmbyMediaItem.fromJson(json);
@@ -519,6 +544,7 @@ class EmbyService {
     bool animeOnly = true,
     String parentId = '',
     String searchTerm = '',
+    http.Client? client,
   }) async {
     final base = normalizeServer(serverUrl);
     final userPath = userId.isNotEmpty ? '/Users/$userId/Items' : '/Items';
@@ -553,7 +579,8 @@ class EmbyService {
 
     final uri = Uri.parse('$base$userPath').replace(queryParameters: query);
     try {
-      final res = await http.get(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 14));
+      final res = await ApiClient.get(uri, headers: _headers(apiKey), client: client,
+        timeout: const Duration(seconds: 14));
       if (res.statusCode == 401) {
         throw Exception('Emby 凭据已失效，请重新连接');
       }
@@ -593,7 +620,7 @@ class EmbyService {
     final uri = Uri.parse(
       '$base/Shows/$seriesId/Episodes?${userQuery}Fields=Overview,MediaSources,CommunityRating',
     );
-    final res = await http.get(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 14));
+    final res = await ApiClient.get(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 14));
     if (res.statusCode != 200) {
       throw Exception('获取分集失败（HTTP ${res.statusCode}）');
     }
@@ -604,14 +631,14 @@ class EmbyService {
         .toList();
   }
 
-  static String imageUrl(String serverUrl, String itemId) {
+  static String imageUrl(String serverUrl, String itemId, {String tag = ''}) {
     final base = normalizeServer(serverUrl);
-    return '$base/Items/$itemId/Images/Primary?maxWidth=480&quality=88';
+    return '$base/Items/$itemId/Images/Primary?maxWidth=480&quality=88${tag.isEmpty ? '' : '&tag=${Uri.encodeQueryComponent(tag)}'}';
   }
 
-  static String backdropImageUrl(String serverUrl, String itemId) {
+  static String backdropImageUrl(String serverUrl, String itemId, {String tag = ''}) {
     final base = normalizeServer(serverUrl);
-    return '$base/Items/$itemId/Images/Backdrop/0?maxWidth=1280&quality=88';
+    return '$base/Items/$itemId/Images/Backdrop/0?maxWidth=1280&quality=88${tag.isEmpty ? '' : '&tag=${Uri.encodeQueryComponent(tag)}'}';
   }
 
   static String logoImageUrl(String serverUrl, String itemId) {
@@ -677,7 +704,7 @@ class EmbyService {
     final endpoint = stopped ? '/Sessions/Playing/Stopped' : '/Sessions/Playing/Progress';
     final uri = Uri.parse('$base$endpoint');
     try {
-      await http
+      await ApiClient
           .post(
             uri,
             headers: _headers(apiKey),
