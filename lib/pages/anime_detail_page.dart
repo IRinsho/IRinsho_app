@@ -14,11 +14,13 @@ import 'player_page.dart';
 class AnimeDetailPage extends StatefulWidget {
   final AppSettings settings;
   final EmbyMediaItem initialItem;
+  final Object? heroTag;
 
   const AnimeDetailPage({
     super.key,
     required this.settings,
     required this.initialItem,
+    this.heroTag,
   });
 
   @override
@@ -126,6 +128,7 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
           itemId: target.id,
           title: displayTitle,
           seriesName: _item.displayTitle,
+          genres: _item.genres,
           episodeNumber: target.indexNumber > 0 ? target.indexNumber : null,
           initialPositionTicks: target.playbackPositionTicks,
           preferMovie: !_item.isSeries,
@@ -160,7 +163,7 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
     final badges = source?.specBadges ?? const <String>[];
     final overviewText = _item.overview.trim();
 
-    return ArtworkAccent(url: backdrop, builder: (context, accent) => Scaffold(
+    return ArtworkAccent(url: backdrop, onDarkSurface: true, builder: (context, accent) => Scaffold(
       backgroundColor: const Color(0xFF0E1428),
       body: DecoratedBox(
         decoration: const BoxDecoration(
@@ -245,8 +248,10 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                             child: SizedBox(
                               width: 88,
                               height: 132,
-                              child: Image.network(poster, fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => const ColoredBox(color: Color(0xFF252638))),
+                              child: widget.heroTag == null ? Image.network(poster, fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => const ColoredBox(color: Color(0xFF252638)))
+                                : Hero(tag: widget.heroTag!, child: Image.network(poster, fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => const ColoredBox(color: Color(0xFF252638)))),
                             ),
                           ),
                           const SizedBox(width: 14),
@@ -747,7 +752,12 @@ class _GlassCircleBtn extends StatelessWidget {
               shape: BoxShape.circle,
               border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
             ),
-            child: Icon(icon, color: iconColor, size: 19),
+            child: AnimatedSwitcher(
+              duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 240),
+              transitionBuilder: (child, animation) => ScaleTransition(
+                scale: CurvedAnimation(parent: animation, curve: Curves.easeOutBack), child: child),
+              child: Icon(icon, key: ValueKey(icon), color: iconColor, size: 19),
+            ),
           ),
         ),
       ),

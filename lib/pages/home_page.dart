@@ -1,11 +1,16 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../data/archive_models.dart';
+import '../data/viewing_store.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import '../widgets/bounce_tap.dart';
 import 'notes_page.dart';
 import 'archive_videos_page.dart';
+import 'photo_viewer.dart';
+import 'viewing_space_page.dart';
 
 class HomePage extends StatelessWidget {
   final ArchiveData data;
@@ -23,6 +28,29 @@ class HomePage extends StatelessWidget {
     required this.onJumpTab,
   });
 
+  List<({String title, String date, String image, VoidCallback open})> _memories(BuildContext context) {
+    final now = DateTime.now();
+    bool anniversary(DateTime? date) => date != null && date.year < now.year && date.month == now.month && date.day == now.day;
+    bool older(DateTime? date) => date != null && date.isBefore(now.subtract(const Duration(days: 30)));
+    final all = <({DateTime? date, String title, String image, VoidCallback open})>[
+      for (final note in data.notes) (date: DateTime.tryParse(note.date), title: note.title, image: data.site.resolveUrl(note.cover),
+        open: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => NoteDetailPage(note: note, settings: settings)))),
+      for (final photo in data.photos) (date: DateTime.tryParse(photo.date), title: photo.title, image: data.site.resolveUrl(photo.src),
+        open: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => PhotoViewer(url: data.site.resolveUrl(photo.src), title: photo.title)))),
+      for (final entry in ViewingStore.instance.entries.where((e) => e.kind == 'journal'))
+        (date: entry.createdAt, title: entry.title, image: '', open: () => Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => ViewingSpacePage(archive: data, settings: settings)))),
+    ];
+    var selected = all.where((e) => anniversary(e.date)).toList();
+    if (selected.isEmpty) {
+      selected = all.where((e) => older(e.date)).toList();
+      selected.shuffle(_dailyRandom(now));
+    }
+    return [for (final e in selected.take(3)) (title: e.title, date: viewingDay(e.date!), image: e.image, open: e.open)];
+  }
+
+  static math.Random _dailyRandom(DateTime now) => math.Random(now.year * 1000 + now.month * 31 + now.day);
+
   @override
   Widget build(BuildContext context) {
     final p = IrPalette.of(context);
@@ -30,6 +58,7 @@ class HomePage extends StatelessWidget {
     final latest = recent.isNotEmpty ? recent.first : (data.notes.isNotEmpty ? data.notes.first : null);
     final moreNotes = data.notes.where((n) => n != latest).take(3).toList();
     final previewPhotos = data.photos.take(2).toList();
+    final memories = _memories(context);
 
     return Container(
       decoration: BoxDecoration(
@@ -139,6 +168,40 @@ class HomePage extends StatelessWidget {
                 _QuickChip(label: '影像', count: data.videos.length, p: p, spring: settings.springMotion, onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ArchiveVideosPage(data: data)))),
               ],
             ),
+            const SizedBox(height: 14),
+            TextButton.icon(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => ViewingSpacePage(archive: data, settings: settings),
+              )),
+              icon: const Icon(Icons.auto_stories_rounded), label: const Text('打开观影空间'),
+            ),
+            if (memories.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Text('记忆胶囊', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: p.ink)),
+              const SizedBox(height: 10),
+              SizedBox(height: 112, child: ListView.separated(
+                scrollDirection: Axis.horizontal, itemCount: memories.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 10), itemBuilder: (_, i) {
+                  final memory = memories[i];
+                  return BounceTap(enabled: settings.springMotion, onTap: memory.open, child: Container(
+                    width: 200, padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: p.panel,
+                      borderRadius: BorderRadius.circular(16), border: Border.all(color: p.line)),
+                    child: Row(children: [
+                      ClipRRect(borderRadius: BorderRadius.circular(10), child: SizedBox(width: 48, height: 64,
+                        child: memory.image.isNotEmpty ? Image.network(memory.image, fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => Icon(Icons.history_rounded, color: p.accentLight))
+                          : Icon(Icons.history_rounded, color: p.accentLight))),
+                      const SizedBox(width: 10), Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(memory.title, maxLines: 2, overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: p.ink, fontWeight: FontWeight.w600, fontSize: 13)),
+                          Text(memory.date, style: TextStyle(color: p.ink3, fontSize: 11)),
+                        ])),
+                    ]),
+                  ));
+                },
+              )),
+            ],
             if (latest != null) ...[
               const SizedBox(height: 30),
               Row(

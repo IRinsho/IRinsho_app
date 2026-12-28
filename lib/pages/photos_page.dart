@@ -4,6 +4,7 @@ import '../data/archive_models.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import '../widgets/bounce_tap.dart';
+import 'photo_viewer.dart';
 
 class PhotosPage extends StatefulWidget {
   final ArchiveData data;
@@ -89,28 +90,9 @@ class _PhotosPageState extends State<PhotosPage> {
                       final url = widget.data.site.resolveUrl(photo.src);
                       return BounceTap(
                         enabled: widget.settings.springMotion,
-                        onTap: () => showDialog(
-                          context: context,
-                          builder: (_) => Dialog(
-                            backgroundColor: p.bg2,
-                            insetPadding: const EdgeInsets.all(16),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                InteractiveViewer(
-                                  child: Image.network(url, fit: BoxFit.contain),
-                                ),
-                                Padding(
-                                  padding: const EdgeInsets.all(14),
-                                  child: Text(
-                                    photo.title,
-                                    style: TextStyle(color: p.ink, fontSize: 15),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                          builder: (_) => PhotoViewer(url: url, title: photo.title, heroTag: ('photo', photo.file, photo.src)),
+                        )),
                         child: Container(
                           decoration: BoxDecoration(
                             color: p.panel,
@@ -130,14 +112,14 @@ class _PhotosPageState extends State<PhotosPage> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Expanded(
-                                child: Image.network(
+                                child: Hero(tag: ('photo', photo.file, photo.src), child: Image.network(
                                   url,
                                   width: double.infinity,
                                   fit: BoxFit.cover,
                                   errorBuilder: (_, __, ___) => Center(
                                     child: Icon(Icons.broken_image_outlined, color: p.ink3),
                                   ),
-                                ),
+                                )),
                               ),
                               Padding(
                                 padding: const EdgeInsets.all(10),

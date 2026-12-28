@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -7,10 +8,11 @@ import 'package:flutter/material.dart';
 class ArtworkAccent extends StatefulWidget {
   final String url;
   final Color fallback;
+  final bool? onDarkSurface;
   final Widget Function(BuildContext, Color) builder;
 
-  const ArtworkAccent({super.key, required this.url, required this.builder,
-    this.fallback = const Color(0xFFB3A6FF)});
+  const ArtworkAccent({super.key, required this.url, required this.builder, this.onDarkSurface,
+    this.fallback = const Color(0xFF6B5BFF)});
 
   @override
   State<ArtworkAccent> createState() => _ArtworkAccentState();
@@ -68,20 +70,7 @@ class _ArtworkAccentState extends State<ArtworkAccent> {
       small = await picture.toImage(24, 24);
       final bytes = await small.toByteData(format: ui.ImageByteFormat.rawRgba);
       if (bytes == null) return null;
-      final bins = <int, double>{};
-      for (var i = 0; i < bytes.lengthInBytes; i += 4) {
-        final r = bytes.getUint8(i), g = bytes.getUint8(i + 1), b = bytes.getUint8(i + 2);
-        final max = [r, g, b].reduce((a, b) => a > b ? a : b);
-        final min = [r, g, b].reduce((a, b) => a < b ? a : b);
-        if (max < 55 || max - min < 25) continue;
-        final key = ((r ~/ 32) << 6) | ((g ~/ 32) << 3) | (b ~/ 32);
-        bins[key] = (bins[key] ?? 0) + (max - min).toDouble();
-      }
-      if (bins.isEmpty) return null;
-      final key = bins.entries.reduce((a, b) => a.value >= b.value ? a : b).key;
-      final color = Color.fromARGB(255, ((key >> 6) & 7) * 32 + 16, ((key >> 3) & 7) * 32 + 16, (key & 7) * 32 + 16);
-      final hsl = HSLColor.fromColor(color);
-      return hsl.withLightness(hsl.lightness.clamp(0.60, 0.76)).toColor();
+      return selectArtworkColor(bytes);
     } catch (_) {
       return null;
     } finally {
@@ -93,5 +82,40 @@ class _ArtworkAccentState extends State<ArtworkAccent> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.builder(context, _color ?? widget.fallback);
+  Widget build(BuildContext context) => widget.builder(context, readableArtworkColor(
+    _color ?? widget.fallback, darkSurface: widget.onDarkSurface ?? Theme.of(context).brightness == Brightness.dark,
+  ));
+}
+
+/// Groups nearby hues so compression noise and isolated bright pixels have less influence.
+Color? selectArtworkColor(ByteData pixels) {
+  final weights = List<double>.filled(24, 0);
+  final red = List<double>.filled(24, 0), green = List<double>.filled(24, 0), blue = List<double>.filled(24, 0);
+  for (var i = 0; i + 3 < pixels.lengthInBytes; i += 4) {
+    if (pixels.getUint8(i + 3) < 200) continue;
+    final r = pixels.getUint8(i), g = pixels.getUint8(i + 1), b = pixels.getUint8(i + 2);
+    final hsl = HSLColor.fromColor(Color.fromARGB(255, r, g, b));
+    if (hsl.saturation < 0.18 || hsl.lightness < 0.12 || hsl.lightness > 0.90) continue;
+    final bin = (hsl.hue / 15).floor() % 24;
+    final weight = hsl.saturation * (1 - (hsl.lightness - 0.52).abs());
+    weights[bin] += weight;
+    red[bin] += r * weight; green[bin] += g * weight; blue[bin] += b * weight;
+  }
+  var best = 0;
+  for (var i = 1; i < weights.length; i++) { if (weights[i] > weights[best]) best = i; }
+  if (weights[best] == 0) return null;
+  return Color.fromARGB(255, (red[best] / weights[best]).round(),
+    (green[best] / weights[best]).round(), (blue[best] / weights[best]).round());
+}
+
+Color readableArtworkColor(Color color, {required bool darkSurface}) {
+  final background = darkSurface ? const Color(0xFF0E1428) : const Color(0xFFF5F5FA);
+  var hsl = HSLColor.fromColor(color);
+  for (var i = 0; i < 24; i++) {
+    final result = hsl.toColor();
+    final a = result.computeLuminance(), b = background.computeLuminance();
+    if ((a > b ? (a + 0.05) / (b + 0.05) : (b + 0.05) / (a + 0.05)) >= 4.5) return result;
+    hsl = hsl.withLightness((hsl.lightness + (darkSurface ? 0.035 : -0.035)).clamp(0.0, 1.0));
+  }
+  return darkSurface ? Colors.white : const Color(0xFF202331);
 }

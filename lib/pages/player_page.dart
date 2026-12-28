@@ -14,6 +14,7 @@ import '../data/dandanplay_service.dart';
 import '../data/emby_service.dart';
 import '../data/episode_seasons.dart';
 import '../data/playback_chapters.dart';
+import '../data/viewing_store.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import '../widgets/danmaku_overlay.dart';
@@ -31,6 +32,7 @@ class PlayerPage extends StatefulWidget {
   final String? backdropUrl;
   final String? fallbackLogoUrl;
   final List<String> specBadges;
+  final List<String> genres;
   final String mediaSourceId;
   final List<EmbyStreamInfo> embySubtitleStreams;
   final String serverLabel;
@@ -50,6 +52,7 @@ class PlayerPage extends StatefulWidget {
     this.backdropUrl,
     this.fallbackLogoUrl,
     this.specBadges = const [],
+    this.genres = const [],
     this.mediaSourceId = '',
     this.embySubtitleStreams = const [],
     this.serverLabel = 'Emby',
@@ -62,7 +65,7 @@ class PlayerPage extends StatefulWidget {
 
 enum _GestureMode { none, seek, brightness, volume }
 
-class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateMixin {
+class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final Player _player;
   late final VideoController _controller;
   late final AnimationController _loadAnim;
@@ -88,6 +91,9 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   bool _cancelNext = false;
   bool _advancing = false;
   StreamSubscription<bool>? _completedSub;
+  DateTime? _watchAnchor;
+  Timer? _watchTimer;
+  bool _foreground = true;
   int _lastReportedSec = -1;
 
   Duration _position = Duration.zero;
@@ -138,6 +144,29 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
 
   String get _resumeKey => 'ir_emby_pos_$_curItemId';
 
+  void _beginWatch() {
+    if (_foreground && _playing && !_buffering && _hasFirstFrame) _watchAnchor ??= DateTime.now();
+  }
+
+  void _flushWatch({bool restart = false}) {
+    final anchor = _watchAnchor;
+    _watchAnchor = null;
+    if (anchor != null) {
+      final seconds = DateTime.now().difference(anchor).inSeconds.clamp(0, 20);
+      if (seconds > 0) {
+        unawaited(ViewingStore.instance.record(itemId: _curItemId, title: _curTitle,
+          series: widget.seriesName ?? _curTitle, seconds: seconds, genres: widget.genres).catchError((Object _) {}));
+      }
+    }
+    if (restart) _beginWatch();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground) { _beginWatch(); } else { _flushWatch(); }
+  }
+
   EmbyMediaItem? get _nextEpisode {
     final index = widget.episodesQueue.indexWhere((e) => e.id == _curItemId);
     return index >= 0 && index + 1 < widget.episodesQueue.length ? widget.episodesQueue[index + 1] : null;
@@ -167,6 +196,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _watchTimer = Timer.periodic(const Duration(seconds: 15), (_) => _flushWatch(restart: true));
     _curItemId = widget.itemId;
     _curTitle = widget.title;
     _curEpNum = widget.episodeNumber;
@@ -401,13 +432,17 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   Future<void> _initPlayback() async {
     _player.stream.playing.listen((v) {
       if (mounted) {
+        if (!v) _flushWatch();
         setState(() => _playing = v);
+        if (v) _beginWatch();
         _reportProgressToEmby(isPaused: !v);
       }
     });
     _player.stream.buffering.listen((v) {
       if (!mounted) return;
+      if (v) _flushWatch();
       setState(() => _buffering = v);
+      if (!v) _beginWatch();
       if (!v && _hasFirstFrame) _finishInitialLoading();
     });
     _player.stream.duration.listen((d) {
@@ -450,6 +485,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       setState(() => _position = pos);
       if (!_hasFirstFrame && pos > Duration.zero) {
         _hasFirstFrame = true;
+        _beginWatch();
         _finishInitialLoading();
       }
       _maybePreloadNext();
@@ -517,6 +553,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   }
 
   Future<void> _switchEpisode(EmbyMediaItem ep) async {
+    _flushWatch();
     await _saveProgress(stopped: true);
     final url = EmbyService.streamUrl(
       serverUrl: widget.settings.embyServerUrl,
@@ -669,6 +706,62 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     );
   }
 
+  Future<void> _saveViewingEntry({required bool journal}) async {
+    final wasPlaying = _playing;
+    final position = _position;
+    final itemId = _curItemId, title = _curTitle, series = widget.seriesName ?? _curTitle;
+    final directUrl = itemId.startsWith('direct_') ? _curStreamUrl : '';
+    final id = DateTime.now().microsecondsSinceEpoch.toString();
+    await _player.pause();
+    List<int>? frame;
+    if (!journal) {
+      try { frame = await _player.screenshot(); } catch (_) {}
+    }
+    if (!mounted) return;
+    final controller = TextEditingController();
+    var rating = 0;
+    final confirmed = await showDialog<bool>(context: context, builder: (ctx) => StatefulBuilder(
+      builder: (ctx, update) => AlertDialog(
+        title: Text(journal ? '写观影手账' : '保存镜头书签'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('$title · ${_fmt(position)}'),
+            if (journal) Row(children: [for (var i = 1; i <= 5; i++) IconButton(
+              tooltip: '$i 星', onPressed: () => update(() => rating = i),
+              icon: Icon(i <= rating ? Icons.star_rounded : Icons.star_border_rounded, color: Colors.amber),
+            )]),
+            TextField(controller: controller, maxLines: 3, decoration: const InputDecoration(hintText: '写下此刻的感想…')),
+            if (!journal && frame == null) const Padding(padding: EdgeInsets.only(top: 8), child: Text('当前画面无法截图，将保存时间点。')),
+            if (directUrl.isNotEmpty) const Padding(padding: EdgeInsets.only(top: 8), child: Text('直链地址将保存在本机，可能包含访问令牌。')),
+          ])),
+        actions: [TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('保存'))],
+      ),
+    ));
+    final note = controller.text.trim();
+    controller.dispose();
+    if (!mounted) return;
+    if (confirmed == true) {
+      try {
+        var imagePath = '';
+        if (frame != null && frame.isNotEmpty) {
+          final dir = await getApplicationDocumentsDirectory();
+          final folder = Directory('${dir.path}/viewing_frames');
+          await folder.create(recursive: true);
+          imagePath = '${folder.path}/$id.jpg';
+          await File(imagePath).writeAsBytes(frame, flush: true);
+        }
+        await ViewingStore.instance.add(ViewingEntry(id: id, itemId: itemId, title: title, series: series,
+          kind: journal ? 'journal' : 'bookmark', createdAt: DateTime.now(), positionMs: position.inMilliseconds,
+          note: note, rating: rating, imagePath: imagePath, directUrl: directUrl));
+        if (mounted) _flashHud(Icons.bookmark_added_rounded, journal ? '手账已保存' : '书签已保存');
+      } catch (_) {
+        if (mounted) _flashHud(Icons.error_outline_rounded, '保存失败');
+      }
+    }
+    if (mounted && wasPlaying) await _player.play();
+  }
+
   Future<void> _showPlaybackSettings() async {
     final choice = await showModalBottomSheet<int>(context: context, backgroundColor: Colors.transparent,
       isScrollControlled: true, builder: (ctx) => SafeArea(child: Padding(
@@ -680,13 +773,15 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
             for (final item in [
               (Icons.subtitles_rounded, '字幕与样式'), (Icons.audiotrack_rounded, '音频轨道'),
               (Icons.auto_awesome_rounded, '画面锐化'), (Icons.forum_rounded, '弹幕'),
+              (Icons.bookmark_outline_rounded, '镜头书签'), (Icons.edit_note_rounded, '观影手账'),
               if (Platform.isAndroid) (Icons.hdr_on_rounded, '原生 HDR 播放'),
             ]) ListTile(leading: Icon(item.$1, color: Colors.white70),
               title: Text(item.$2, style: const TextStyle(color: Colors.white)),
               trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white54),
               onTap: () => Navigator.of(ctx).pop(
                 item.$2 == '字幕与样式' ? 0 : item.$2 == '音频轨道' ? 1 :
-                item.$2 == '画面锐化' ? 2 : item.$2 == '弹幕' ? 3 : 4)),
+                item.$2 == '画面锐化' ? 2 : item.$2 == '弹幕' ? 3 : item.$2 == '镜头书签' ? 5 :
+                item.$2 == '观影手账' ? 6 : 4)),
           ])),
         ),
       )));
@@ -697,6 +792,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       case 2: _showSuperResSheet(); break;
       case 3: _showDanmakuSheet(); break;
       case 4: await _openNativeHdr(); break;
+      case 5: await _saveViewingEntry(journal: false); break;
+      case 6: await _saveViewingEntry(journal: true); break;
     }
   }
 
@@ -1183,6 +1280,9 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
 
   @override
   void dispose() {
+    _flushWatch();
+    _watchTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _saveProgress(stopped: true);
     _hudHideTimer?.cancel();
     _loadAnim.dispose();
@@ -1588,6 +1688,9 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                                 ),
                               ),
                             const Spacer(),
+                            if (!_locked)
+                              IconButton(tooltip: '保存镜头书签', icon: const Icon(Icons.bookmark_outline_rounded, color: Colors.white),
+                                onPressed: () => _saveViewingEntry(journal: false)),
                             if (!_locked)
                               IconButton(
                                 tooltip: '填充/适应',

@@ -5,6 +5,7 @@ import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import '../widgets/bounce_tap.dart';
 import 'settings_page.dart';
+import 'viewing_space_page.dart';
 
 class ProfilePage extends StatelessWidget {
   final ArchiveData data;
@@ -141,6 +142,17 @@ class ProfilePage extends StatelessWidget {
                     subtitle: Text(isDark ? '已开启纯黑暗夜模式' : '当前为浅色纸感模式', style: TextStyle(color: p.ink3, fontSize: 12.5)),
                     value: isDark,
                     onChanged: (v) => settings.setThemeMode(v ? ThemeMode.dark : ThemeMode.light),
+                  ),
+                  Divider(height: 1, color: p.line),
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                    leading: Icon(Icons.auto_stories_rounded, color: p.accentLight),
+                    title: Text('观影空间', style: TextStyle(color: p.ink, fontSize: 15, fontWeight: FontWeight.w600)),
+                    subtitle: Text('手账、镜头书签、报告与关联图谱', style: TextStyle(color: p.ink3, fontSize: 12.5)),
+                    trailing: Icon(Icons.chevron_right_rounded, color: p.ink3),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                      builder: (_) => ViewingSpacePage(archive: data, settings: settings),
+                    )),
                   ),
                   Divider(height: 1, color: p.line),
                   ListTile(

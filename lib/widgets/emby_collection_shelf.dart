@@ -133,12 +133,12 @@ class EmbyCollectionShelfState extends State<EmbyCollectionShelf> {
                                       child: Stack(
                                         fit: StackFit.expand,
                                         children: [
-                                          Image.network(
+                                          Hero(tag: ('shelf', widget.view.id, item.id), child: Image.network(
                                             EmbyService.imageUrl(s.embyServerUrl, item.id),
                                             fit: BoxFit.cover,
                                             cacheWidth: 320,
                                             errorBuilder: (_, __, ___) => Container(color: placeholderColor),
-                                          ),
+                                          )),
                                           if (item.communityRating > 0)
                                             Positioned(
                                               top: 6,

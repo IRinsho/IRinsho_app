@@ -298,10 +298,10 @@ class _AnimePageState extends State<AnimePage> {
     }
   }
 
-  void _openDetail(EmbyMediaItem item) {
+  void _openDetail(EmbyMediaItem item, {Object? heroTag}) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => AnimeDetailPage(settings: widget.settings, initialItem: item),
+        builder: (_) => AnimeDetailPage(settings: widget.settings, initialItem: item, heroTag: heroTag),
       ),
     ).then((_) {
       if (widget.settings.hasEmbyConfig) _loadEmbyAll();
@@ -578,6 +578,7 @@ class _AnimePageState extends State<AnimePage> {
                             itemId: item.id,
                             title: item.episodeCode.isNotEmpty ? '${item.episodeCode} · ${item.name}' : item.name,
                             seriesName: item.displayTitle,
+                            genres: item.genres,
                             episodeNumber: item.indexNumber > 0 ? item.indexNumber : null,
                             initialPositionTicks: item.playbackPositionTicks,
                             episodesQueue: queue,
@@ -600,8 +601,11 @@ class _AnimePageState extends State<AnimePage> {
     final s = widget.settings;
     final slides = _buildHeroSlides();
     final safeIndex = slides.isEmpty ? 0 : _heroIndex.clamp(0, slides.length - 1);
+    final now = DateTime.now();
+    final candidates = <String, EmbyMediaItem>{for (final item in [..._embyItems, ..._favorites]) item.id: item};
+    final daily = candidates.values.toList()..shuffle(math.Random(now.year * 1000 + now.difference(DateTime(now.year)).inDays));
 
-    return CustomScrollView(
+    return ArtworkAccent(url: slides.isEmpty ? '' : slides[safeIndex].imageUrl, builder: (context, ambient) => CustomScrollView(
       slivers: [
         // 顶部全屏动漫海报轮播 Hero（支持来源与数量设置、自动轮播、指示器）
         SliverToBoxAdapter(
@@ -632,7 +636,7 @@ class _AnimePageState extends State<AnimePage> {
                       final resume = slide.embyItem == null ? null : _resumeItems.where(
                         (e) => e.id == slide.embyItem!.id || e.seriesId == slide.embyItem!.id,
                       ).firstOrNull;
-                      return ArtworkAccent(url: slide.imageUrl, builder: (context, accent) => GestureDetector(
+                      return ArtworkAccent(url: slide.imageUrl, onDarkSurface: true, builder: (context, accent) => GestureDetector(
                         onTap: () {
                           if (slide.embyItem != null) {
                             _openDetail(slide.embyItem!);
@@ -861,15 +865,20 @@ class _AnimePageState extends State<AnimePage> {
             ),
           ),
         ),
+        SliverToBoxAdapter(child: AnimatedContainer(
+          duration: s.springMotion && !MediaQuery.disableAnimationsOf(context) ? const Duration(milliseconds: 400) : Duration.zero,
+          height: 24, decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+            colors: [ambient.withValues(alpha: 0.18), _pageBg])),
+        )),
         // 2. 继续播放（读取 Emby 服务器 Resume）
         if (_embyLoading && _resumeItems.isEmpty)
           SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.fromLTRB(18, 20, 0, 0),
             child: MediaSkeleton(motion: s.springMotion))),
         if (_resumeItems.isNotEmpty) ...[
-          const SliverToBoxAdapter(
+          SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.fromLTRB(18, 22, 18, 10),
-              child: Text('继续播放', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+              child: Text('继续播放', style: TextStyle(color: _fgColor, fontSize: 18, fontWeight: FontWeight.w700)),
             ),
           ),
           SliverToBoxAdapter(
@@ -923,10 +932,10 @@ class _AnimePageState extends State<AnimePage> {
                             ),
                           ),
                           const SizedBox(height: 6),
-                          Text(item.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700)),
-                          Text(item.episodeCode.isNotEmpty ? '${item.episodeCode} · ${item.name}' : item.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white54, fontSize: 11.5)),
+                          Text(item.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _fgColor, fontSize: 13.5, fontWeight: FontWeight.w700)),
+                          Text(item.episodeCode.isNotEmpty ? '${item.episodeCode} · ${item.name}' : item.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _subFgColor, fontSize: 11.5)),
                           if (remaining > 0 && item.runTimeTicks > 0)
-                            Text('剩余 $remaining 分钟', style: const TextStyle(color: Colors.white60, fontSize: 11)),
+                            Text('剩余 $remaining 分钟', style: TextStyle(color: _subFgColor, fontSize: 11)),
                         ],
                       ),
                     ),
@@ -936,15 +945,36 @@ class _AnimePageState extends State<AnimePage> {
             ),
           ),
         ],
+        if (daily.isNotEmpty) ...[
+          SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.fromLTRB(18, 18, 18, 10), child: Row(children: [
+            Text('每日放映厅', style: TextStyle(color: _fgColor, fontSize: 18, fontWeight: FontWeight.w700)),
+            const Spacer(), Text('每天更新', style: TextStyle(color: _subFgColor, fontSize: 12)),
+          ]))),
+          SliverToBoxAdapter(child: SizedBox(height: 124, child: ListView.separated(
+            scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 18),
+            itemCount: math.min(6, daily.length), separatorBuilder: (_, __) => const SizedBox(width: 12),
+            itemBuilder: (_, i) {
+              final item = daily[i];
+              final image = item.hasBackdrop ? EmbyService.backdropImageUrl(s.embyServerUrl, item.id) : EmbyService.imageUrl(s.embyServerUrl, item.id);
+              return BounceTap(enabled: s.springMotion, onTap: () => _openDetail(item), child: SizedBox(width: 176,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  ClipRRect(borderRadius: BorderRadius.circular(14), child: AspectRatio(aspectRatio: 16 / 9,
+                    child: Image.network(image, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const ColoredBox(color: Color(0xFF252638))))),
+                  const SizedBox(height: 5), Text(item.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: _fgColor, fontWeight: FontWeight.w600, fontSize: 13)),
+                ])));
+            },
+          ))),
+        ],
         // 1. Bangumi 周历（每周单独一个集合，封面随机抽取当日新番）
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(18, 12, 18, 8),
             child: Row(
               children: [
-                const Text('Bangumi 周历', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+                Text('Bangumi 周历', style: TextStyle(color: _fgColor, fontSize: 18, fontWeight: FontWeight.w700)),
                 const Spacer(),
-                Text(_bgmLoading ? '加载中…' : '共 7 天', style: const TextStyle(color: Colors.white54, fontSize: 12.5)),
+                Text(_bgmLoading ? '加载中…' : '共 7 天', style: TextStyle(color: _subFgColor, fontSize: 12.5)),
               ],
             ),
           ),
@@ -1055,14 +1085,14 @@ class _AnimePageState extends State<AnimePage> {
                 view: v,
                 settings: s,
                 onViewAll: () => _openViewCollection(v),
-                onSelectItem: _openDetail,
+                onSelectItem: (item) => _openDetail(item, heroTag: ('shelf', v.id, item.id)),
               ),
             ),
           const SliverToBoxAdapter(child: SizedBox(height: 118)),
         ] else
           const SliverToBoxAdapter(child: SizedBox(height: 120)),
       ],
-    );
+    ));
   }
 
   /* ================= 图 2：收藏 ================= */
@@ -1078,9 +1108,11 @@ class _AnimePageState extends State<AnimePage> {
             padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
             child: Row(
               children: [
-                _CircleBlurBtn(icon: Icons.arrow_back_ios_new_rounded, onTap: () => Navigator.of(context).pop()),
-                const SizedBox(width: 12),
-                Text(_favorites.isNotEmpty ? '收藏' : '全部片库', style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+                if (!widget.embedded) ...[
+                  _CircleBlurBtn(icon: Icons.arrow_back_ios_new_rounded, onTap: () => Navigator.of(context).pop()),
+                  const SizedBox(width: 12),
+                ],
+                Text(_favorites.isNotEmpty ? '收藏' : '全部片库', style: TextStyle(color: _fgColor, fontSize: 22, fontWeight: FontWeight.w800)),
               ],
             ),
           ),
@@ -1091,7 +1123,7 @@ class _AnimePageState extends State<AnimePage> {
                     ? Center(
                         child: Text(
                           s.hasEmbyConfig ? '暂无收藏内容' : '请先在「服务器」页连接 Emby',
-                          style: const TextStyle(color: Colors.white54),
+                          style: TextStyle(color: _subFgColor),
                         ),
                       )
                     : GridView.builder(
@@ -1158,9 +1190,9 @@ class _AnimePageState extends State<AnimePage> {
                                   ),
                                 ),
                                 const SizedBox(height: 5),
-                                Text(item.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
+                                  Text(item.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: _fgColor, fontSize: 12, fontWeight: FontWeight.w600)),
                                 if (item.productionYear > 0)
-                                  Text('${item.productionYear}', style: const TextStyle(color: Colors.white54, fontSize: 10.5)),
+                                    Text('${item.productionYear}', style: TextStyle(color: _subFgColor, fontSize: 10.5)),
                               ],
                             ),
                           );
@@ -1185,7 +1217,7 @@ class _AnimePageState extends State<AnimePage> {
               if (!widget.embedded || widget.serverOnly)
                 _CircleBlurBtn(icon: Icons.arrow_back_ios_new_rounded, onTap: () => Navigator.of(context).pop()),
               const SizedBox(width: 12),
-              const Text('服务器', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+              Text('服务器', style: TextStyle(color: _fgColor, fontSize: 22, fontWeight: FontWeight.w800)),
               const Spacer(),
               _CircleBlurBtn(icon: Icons.add_rounded, onTap: _showEmbyConnectDialog),
             ],
