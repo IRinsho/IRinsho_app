@@ -1621,39 +1621,23 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                                       icon: const Icon(Icons.format_list_numbered_rounded, color: Colors.white, size: 21),
                                       onPressed: _showEpisodesSheet,
                                     ),
-                                  IconButton(
-                                    tooltip: '字幕与样式',
-                                    icon: const Icon(Icons.chat_bubble_outline_rounded, color: Colors.white, size: 20),
-                                    onPressed: _showSubtitleSheet,
-                                  ),
-                                  IconButton(
-                                    tooltip: '音频',
-                                    icon: const Icon(Icons.graphic_eq_rounded, color: Colors.white, size: 21),
-                                    onPressed: _showAudioSheet,
-                                  ),
-                                  IconButton(
-                                    tooltip: '画面增强',
-                                    icon: Icon(
-                                      Icons.auto_awesome_rounded,
-                                      color: (_srTier > 0 || _hdrTier > 0) ? const Color(0xFFA394FF) : Colors.white,
-                                      size: 21,
-                                    ),
-                                    onPressed: _showSuperResSheet,
-                                  ),
-                                  IconButton(
-                                    tooltip: '弹幕',
-                                    icon: _danmakuLoading
-                                        ? const SizedBox(
-                                            width: 16,
-                                            height: 16,
-                                            child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFA394FF)),
-                                          )
-                                        : Icon(
-                                            _danmakuEnabled ? Icons.subtitles_rounded : Icons.comments_disabled_rounded,
-                                            color: _danmakuEnabled ? const Color(0xFFA394FF) : Colors.white54,
-                                            size: 21,
-                                          ),
-                                    onPressed: _showDanmakuSheet,
+                                  PopupMenuButton<int>(
+                                    tooltip: '播放设置',
+                                    icon: const Icon(Icons.tune_rounded, color: Colors.white),
+                                    onSelected: (value) {
+                                      switch (value) {
+                                        case 0: _showSubtitleSheet(); break;
+                                        case 1: _showAudioSheet(); break;
+                                        case 2: _showSuperResSheet(); break;
+                                        case 3: _showDanmakuSheet(); break;
+                                      }
+                                    },
+                                    itemBuilder: (_) => const [
+                                      PopupMenuItem(value: 0, child: Text('字幕与样式')),
+                                      PopupMenuItem(value: 1, child: Text('音频轨道')),
+                                      PopupMenuItem(value: 2, child: Text('画面增强')),
+                                      PopupMenuItem(value: 3, child: Text('弹幕')),
+                                    ],
                                   ),
                                   TextButton(
                                     onPressed: _cycleSpeed,

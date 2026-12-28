@@ -160,26 +160,17 @@ class _SettingsPageState extends State<SettingsPage> {
                           style: TextStyle(color: p.ink3, fontSize: 12),
                         ),
                         const SizedBox(height: 10),
-                        SegmentedButton<int>(
-                          showSelectedIcon: false,
-                          segments: const [
-                            ButtonSegment(value: 0, label: Text('基础')),
-                            ButtonSegment(value: 1, label: Text('性能')),
-                            ButtonSegment(value: 2, label: Text('质量')),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            for (var tier = 0; tier <= 4; tier++)
+                              ChoiceChip(
+                                label: Text(AppSettings.animeSrLabelFor(tier)),
+                                selected: s.animeSrTier == tier,
+                                onSelected: (_) => s.setAnimeSrTier(tier),
+                              ),
                           ],
-                          selected: {s.animeSrTier},
-                          onSelectionChanged: (set) => s.setAnimeSrTier(set.first),
-                          style: ButtonStyle(
-                            backgroundColor: WidgetStateProperty.resolveWith(
-                              (st) => st.contains(WidgetState.selected)
-                                  ? p.accent.withValues(alpha: p.isDark ? 0.34 : 0.16)
-                                  : Colors.transparent,
-                            ),
-                            foregroundColor: WidgetStateProperty.resolveWith(
-                              (st) => st.contains(WidgetState.selected) ? p.ink : p.ink2,
-                            ),
-                            side: WidgetStatePropertyAll(BorderSide(color: p.line)),
-                          ),
                         ),
                       ],
                     ),

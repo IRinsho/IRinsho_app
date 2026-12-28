@@ -6,6 +6,7 @@ class AppSettings extends ChangeNotifier {
   static const _kBlur = 'ir_glass_blur';
   static const _kSpring = 'ir_spring_motion';
   static const _kFontScale = 'ir_note_font_scale';
+  static const _kRecentNote = 'ir_recent_note_id';
   static const _kSyncUrl = 'ir_custom_sync_url';
   static const _kEmbyUrl = 'ir_emby_server_url';
   static const _kEmbyKey = 'ir_emby_api_key';
@@ -45,6 +46,7 @@ class AppSettings extends ChangeNotifier {
   double _glassBlur = 20;
   bool _springMotion = true;
   double _noteFontScale = 1.0;
+  String _recentNoteId = '';
   String _customSyncUrl = '';
   String _embyServerUrl = '';
   String _embyApiKey = '';
@@ -79,6 +81,7 @@ class AppSettings extends ChangeNotifier {
   double get glassBlur => _glassBlur;
   bool get springMotion => _springMotion;
   double get noteFontScale => _noteFontScale;
+  String get recentNoteId => _recentNoteId;
   String get customSyncUrl => _customSyncUrl;
   String get embyServerUrl => _embyServerUrl;
   String get embyApiKey => _embyApiKey;
@@ -175,6 +178,7 @@ class AppSettings extends ChangeNotifier {
     _glassBlur = (prefs.getDouble(_kBlur) ?? 20).clamp(0, 30);
     _springMotion = prefs.getBool(_kSpring) ?? true;
     _noteFontScale = (prefs.getDouble(_kFontScale) ?? 1.0).clamp(0.85, 1.35);
+    _recentNoteId = prefs.getString(_kRecentNote) ?? '';
     _customSyncUrl = prefs.getString(_kSyncUrl) ?? '';
     _embyServerUrl = prefs.getString(_kEmbyUrl) ?? '';
     _embyApiKey = prefs.getString(_kEmbyKey) ?? '';
@@ -204,6 +208,14 @@ class AppSettings extends ChangeNotifier {
     _carouselViewId = prefs.getString(_kCarouselViewId) ?? '';
     _carouselViewName = prefs.getString(_kCarouselViewName) ?? '';
     notifyListeners();
+  }
+
+  Future<void> recordRecentNote(String id) async {
+    if (id.isEmpty || id == _recentNoteId) return;
+    _recentNoteId = id;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kRecentNote, id);
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {

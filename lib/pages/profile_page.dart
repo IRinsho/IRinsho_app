@@ -117,7 +117,7 @@ class ProfilePage extends StatelessWidget {
                 const SizedBox(width: 10),
                 _MiniStat(label: '照片', value: '${data.photos.length}', p: p, spring: settings.springMotion, onTap: () => onJumpTab(3)),
                 const SizedBox(width: 10),
-                _MiniStat(label: '影像', value: '${data.videos.length}', p: p, spring: settings.springMotion, onTap: () => onJumpTab(3)),
+                _MiniStat(label: '图谱', value: '浏览', p: p, spring: settings.springMotion, onTap: () => onJumpTab(4)),
               ],
             ),
             const SizedBox(height: 22),

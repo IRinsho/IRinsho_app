@@ -25,7 +25,6 @@ class GlassDock extends StatefulWidget {
     (Icons.article_rounded, '笔记'),
     (Icons.live_tv_rounded, '番剧'),
     (Icons.photo_library_rounded, '相册'),
-    (Icons.timeline_rounded, '图谱'),
     (Icons.person_rounded, '我的'),
   ];
 
@@ -297,7 +296,13 @@ class _GlassDockState extends State<GlassDock> with SingleTickerProviderStateMix
                                   final itemColor = Color.lerp(idleColor, activeColor, eased)!;
 
                                   return Expanded(
-                                    child: Center(
+                                    child: Semantics(
+                                      label: label,
+                                      button: true,
+                                      selected: i == widget.currentIndex,
+                                      onTap: () => widget.onChanged(i),
+                                      excludeSemantics: true,
+                                      child: Center(
                                       child: Transform.translate(
                                         offset: Offset(0, liftY),
                                         child: Transform.scale(
@@ -340,6 +345,7 @@ class _GlassDockState extends State<GlassDock> with SingleTickerProviderStateMix
                                             ],
                                           ),
                                         ),
+                                      ),
                                       ),
                                     ),
                                   );

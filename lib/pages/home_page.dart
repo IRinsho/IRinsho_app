@@ -5,6 +5,7 @@ import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import '../widgets/bounce_tap.dart';
 import 'notes_page.dart';
+import 'archive_videos_page.dart';
 
 class HomePage extends StatelessWidget {
   final ArchiveData data;
@@ -25,8 +26,9 @@ class HomePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = IrPalette.of(context);
-    final latest = data.notes.isNotEmpty ? data.notes.first : null;
-    final moreNotes = data.notes.length > 1 ? data.notes.skip(1).take(3).toList() : const <NoteItem>[];
+    final recent = data.notes.where((n) => n.id == settings.recentNoteId);
+    final latest = recent.isNotEmpty ? recent.first : (data.notes.isNotEmpty ? data.notes.first : null);
+    final moreNotes = data.notes.where((n) => n != latest).take(3).toList();
     final previewPhotos = data.photos.take(2).toList();
 
     return Container(
@@ -134,14 +136,14 @@ class HomePage extends StatelessWidget {
                 const SizedBox(width: 8),
                 _QuickChip(label: '照片', count: data.photos.length, p: p, spring: settings.springMotion, onTap: () => onJumpTab(3)),
                 const SizedBox(width: 8),
-                _QuickChip(label: '影像', count: data.videos.length, p: p, spring: settings.springMotion, onTap: () => onJumpTab(3)),
+                _QuickChip(label: '影像', count: data.videos.length, p: p, spring: settings.springMotion, onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ArchiveVideosPage(data: data)))),
               ],
             ),
             if (latest != null) ...[
               const SizedBox(height: 30),
               Row(
                 children: [
-                  Text('最近写下的', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: p.ink)),
+                  Text(recent.isNotEmpty ? '继续阅读' : '最近写下的', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: p.ink)),
                   const Spacer(),
                   GestureDetector(
                     onTap: () => onJumpTab(1),

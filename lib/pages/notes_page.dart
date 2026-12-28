@@ -173,14 +173,29 @@ class _NotesPageState extends State<NotesPage> {
   }
 }
 
-class NoteDetailPage extends StatelessWidget {
+class NoteDetailPage extends StatefulWidget {
   final NoteItem note;
   final AppSettings settings;
 
   const NoteDetailPage({super.key, required this.note, required this.settings});
 
   @override
+  State<NoteDetailPage> createState() => _NoteDetailPageState();
+}
+
+class _NoteDetailPageState extends State<NoteDetailPage> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.settings.recordRecentNote(widget.note.id);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final note = widget.note;
+    final settings = widget.settings;
     final p = IrPalette.of(context);
     final readingMinutes = (note.content.length / 450).ceil().clamp(1, 99);
 

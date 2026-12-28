@@ -59,7 +59,17 @@ class _ArchiveShellState extends State<ArchiveShell> {
   final _repo = ArchiveRepo();
   ArchiveData? _data;
   int _tab = 0;
+  final Set<int> _visited = {0};
+  static const _dockTabs = [0, 1, 2, 3, 5];
   bool _syncing = false;
+
+  void _selectTab(int index) {
+    if (index < 0 || index > 5) return;
+    setState(() {
+      _visited.add(index);
+      _tab = index;
+    });
+  }
 
   @override
   void initState() {
@@ -139,10 +149,10 @@ class _ArchiveShellState extends State<ArchiveShell> {
         settings: widget.settings,
         syncing: _syncing,
         onSync: _sync,
-        onJumpTab: (index) => setState(() => _tab = index),
+        onJumpTab: _selectTab,
       ),
       NotesPage(data: data, settings: widget.settings),
-      AnimePage(settings: widget.settings),
+      AnimePage(settings: widget.settings, embedded: true, active: _tab == 2),
       PhotosPage(data: data, settings: widget.settings),
       AtlasPage(data: data, settings: widget.settings),
       ProfilePage(
@@ -151,53 +161,31 @@ class _ArchiveShellState extends State<ArchiveShell> {
         syncing: _syncing,
         onSync: _sync,
         onClearCache: _clearCache,
-        onJumpTab: (index) => setState(() => _tab = index),
+        onJumpTab: _selectTab,
       ),
     ];
 
-    final spring = widget.settings.springMotion;
-
     return Scaffold(
       extendBody: true,
-      body: AnimatedSwitcher(
-        duration: Duration(milliseconds: spring ? 280 : 120),
-        switchInCurve: spring ? Curves.easeOutCubic : Curves.linear,
-        switchOutCurve: Curves.easeIn,
-        transitionBuilder: (child, anim) {
-          return FadeTransition(
-            opacity: anim,
-            child: spring
-                ? SlideTransition(
-                    position: Tween<Offset>(
-                      begin: const Offset(0, 0.02),
-                      end: Offset.zero,
-                    ).animate(anim),
-                    child: child,
-                  )
-                : child,
-          );
-        },
-        child: KeyedSubtree(key: ValueKey(_tab), child: pages[_tab]),
+      body: IndexedStack(
+        index: _tab,
+        children: [
+          for (var i = 0; i < pages.length; i++)
+            TickerMode(
+              enabled: _tab == i,
+              child: _visited.contains(i) ? pages[i] : const SizedBox.shrink(),
+            ),
+        ],
       ),
       bottomNavigationBar: SafeArea(
         minimum: const EdgeInsets.fromLTRB(16, 0, 16, 14),
         child: ListenableBuilder(
           listenable: widget.settings,
           builder: (context, _) => GlassDock(
-            currentIndex: _tab,
+            currentIndex: _dockTabs.contains(_tab) ? _dockTabs.indexOf(_tab) : 4,
             blurSigma: widget.settings.glassBlur,
             springMotion: widget.settings.springMotion,
-            onChanged: (i) {
-              if (i == 2) {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => AnimePage(settings: widget.settings),
-                  ),
-                );
-                return;
-              }
-              setState(() => _tab = i);
-            },
+            onChanged: (i) => _selectTab(_dockTabs[i]),
           ),
         ),
       ),
