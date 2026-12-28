@@ -108,9 +108,7 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
       serverUrl: s.embyServerUrl,
       apiKey: s.embyApiKey,
       itemId: target.id,
-    ).then((_) {
-      if (mounted) _loadDetails();
-    });
+    );
     final epCode = target.episodeCode;
     final displayTitle = epCode.isNotEmpty ? '$epCode · ${target.name}' : target.name;
     final backdrop = _item.hasBackdrop
@@ -141,7 +139,9 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
           settings: s,
         ),
       ),
-    );
+    ).then((_) {
+      if (mounted) _loadDetails();
+    });
   }
 
   @override
