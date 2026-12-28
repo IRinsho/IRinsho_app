@@ -22,6 +22,7 @@ import '../data/system_playback.dart';
 import '../data/viewing_store.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
+import '../player/widgets/player_side_panel.dart';
 import '../widgets/danmaku_overlay.dart';
 import '../widgets/liquid_glass.dart';
 import '../widgets/media_logo_title.dart';
@@ -334,34 +335,17 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   }
 
   Widget _landscapePanel() {
-    final seasons = groupEpisodesBySeason(widget.episodesQueue);
-    final season = seasons.containsKey(_sideSeason) ? _sideSeason : seasons.keys.firstOrNull;
-    return Material(color: const Color(0xF0181C2B), child: SafeArea(child: Column(children: [
-      Row(children: [
-        Expanded(child: Padding(padding: const EdgeInsets.only(left: 16), child: Text(_sidePanel == 1 ? '选集' : '播放设置',
-          style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)))),
-        IconButton(onPressed: () => setState(() => _sidePanel = 0), icon: const Icon(Icons.close, color: Colors.white70)),
-      ]),
-      const Divider(color: Colors.white24, height: 1),
-      Expanded(child: ListView(children: _sidePanel == 1 ? [
-        for (final key in seasons.keys) RadioListTile<int>(value: key, groupValue: season,
-          title: Text(seasonLabel(key), style: const TextStyle(color: Colors.white)),
-          onChanged: (v) => setState(() => _sideSeason = v)),
-        for (final ep in seasons[season] ?? const <EmbyMediaItem>[]) ListTile(
-          title: Text(ep.episodeCode + ' · ' + ep.name, style: TextStyle(color: ep.id == _curItemId ? Colors.amber : Colors.white)),
-          onTap: () { setState(() => _sidePanel = 0); if (ep.id != _curItemId) _switchEpisode(ep); }),
-      ] : [
-        ListTile(title: const Text('线条锐化', style: TextStyle(color: Colors.white)),
-          subtitle: Slider(value: _srTier.toDouble(), min: 0, max: 4, divisions: 4,
-            label: AppSettings.animeSrLabelFor(_srTier), onChanged: (v) async {
-              setState(() => _srTier = v.round()); await _applyVideoEnhancements();
-            })),
+    return PlayerSidePanel(panel: _sidePanel, tier: _srTier, season: _sideSeason,
+      currentId: _curItemId, episodes: widget.episodesQueue,
+      onClose: () => setState(() => _sidePanel = 0),
+      onSeason: (v) => setState(() => _sideSeason = v),
+      onEpisode: (ep) { setState(() => _sidePanel = 0); if (ep.id != _curItemId) _switchEpisode(ep); },
+      onTier: (v) async { setState(() => _srTier = v.round()); await _applyVideoEnhancements(); },
+      actions: [
         for (final action in [('字幕与样式', _showSubtitleSheet), ('音频轨道', _showAudioSheet),
           ('弹幕', _showDanmakuSheet), ('全部播放设置', _showPlaybackSettings)])
-          ListTile(title: Text(action.$1, style: const TextStyle(color: Colors.white)),
-            onTap: () { setState(() => _sidePanel = 0); action.$2(); }),
-      ])),
-    ])));
+          (action.$1, () { setState(() => _sidePanel = 0); action.$2(); }),
+      ]);
   }
 
   String get _resumeKey => PlaybackPosition.key(widget.settings.embyServerUrl, _curItemId, user: widget.settings.embyUserId);

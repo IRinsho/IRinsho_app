@@ -26,6 +26,7 @@ import '../theme/ir_theme.dart';
 import '../widgets/bounce_tap.dart';
 import '../widgets/artwork_accent.dart';
 import '../widgets/lumi_media.dart';
+import '../widgets/feature_layout.dart';
 import 'artwork_diagnostics_page.dart';
 import '../widgets/emby_collection_shelf.dart';
 import '../widgets/liquid_glass.dart';
@@ -591,8 +592,8 @@ class _AnimePageState extends State<AnimePage> {
     final item = slide?.embyItem;
     final s = widget.settings;
     await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ArtworkDiagnosticsPage(sources: {
-      if (item != null && item.hasBackdrop) 'Emby 剧照' : EmbyService.backdropImageUrl(s.embyServerUrl, item.id),
-      if (item != null) 'Emby 海报' : EmbyService.imageUrl(s.embyServerUrl, item.id),
+      if (item != null && item.hasBackdrop) 'Emby 剧照' : EmbyService.backdropImageUrl(s.embyServerUrl, item.id, tag: item.backdropImageTag),
+      if (item != null) 'Emby 海报' : EmbyService.imageUrl(s.embyServerUrl, item.id, tag: item.primaryImageTag),
       if (slide?.bangumiItem != null) 'Bangumi 海报' : slide!.imageUrl,
     })));
     if (mounted) setState(() => _artRevision++);
@@ -634,17 +635,8 @@ class _AnimePageState extends State<AnimePage> {
           icon: const Icon(Icons.info_outline_rounded, size: 18), label: Text(item != null ? '详情' : '番剧简介')),
       ]),
     ]);
-    return Padding(padding: const EdgeInsets.fromLTRB(20, 20, 20, 0), child: Center(
-      child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: LayoutBuilder(builder: (context, constraints) {
-        // Keep the same composition while swiping between portrait and wide art.
-        final split = constraints.maxWidth >= 620 && MediaQuery.textScalerOf(context).scale(16) <= 20;
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (split) Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(flex: 2, child: artwork(true)), const SizedBox(width: 16),
-            Expanded(flex: 3, child: information),
-          ]) else ...[
-            artwork(false), const SizedBox(height: 14), information,
-          ],
+    return FeatureLayout(artwork: artwork, information: information, indicators: Column(
+      crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (slides.length > 1) Padding(padding: const EdgeInsets.only(top: 10), child: Wrap(children: [
             for (var i = 0; i < slides.length; i++) Semantics(label: '推荐 ${i + 1} / ${slides.length}', selected: i == index,
               child: InkWell(onTap: () {
@@ -656,8 +648,7 @@ class _AnimePageState extends State<AnimePage> {
                 width: i == index ? 20 : 6, height: 6, decoration: BoxDecoration(color: i == index ? p.accent : p.ink3.withValues(alpha: .5),
                   borderRadius: BorderRadius.circular(6)))))),
           ])),
-        ]);
-      }))));
+      ]));
   }
   VoidCallback detailFor(_HeroSlide slide) => () {
     if (slide.embyItem != null) { _openDetail(slide.embyItem!); }
