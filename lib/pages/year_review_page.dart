@@ -74,7 +74,7 @@ class _YearReviewPageState extends State<YearReviewPage> {
               ])),
           ])),
         )),
-      )))),
+      ))),
       SwitchListTile(title: const Text('隐藏作品名称和手账内容'), value: private, onChanged: (v) => setState(() => private = v)),
       Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), child: Text('第 ${page + 1} 页。统计来自本机内置播放器前台记录，原生 HDR 播放可能不计入。', style: Theme.of(context).textTheme.bodySmall)),
     ]));

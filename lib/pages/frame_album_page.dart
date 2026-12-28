@@ -117,7 +117,7 @@ class _FrameAlbumPageState extends State<FrameAlbumPage> {
         const SizedBox(width: 12),
         for (var i = 0; i < 3; i++) Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(
           label: Text(['分镜', '网格', '胶片'][i]), selected: layout == i, onSelected: (_) => setState(() => layout = i))),
-      ]))),
+      ])),
       if (busy) const LinearProgressIndicator(),
       Expanded(child: entries.isEmpty ? const Center(child: Text('播放时保存镜头书签，画面会出现在这里。'))
         : layout == 2 ? PageView.builder(itemCount: entries.length, itemBuilder: (_, i) => Center(child: _tile(entries[i], 230)))
