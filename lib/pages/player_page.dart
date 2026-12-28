@@ -122,12 +122,11 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   // 画面增强：Anime4K 5 档（0=关闭, 1=细节复原·快速, 2=细节复原·高质量, 3=强化细节复原·快速, 4=强化细节复原·高质量）
   late int _srTier;
   // 双阶段管线（参考图：首段处理 0=线条修复/1=柔和修复/2=放大降噪；后续处理 0=2×→2×/1=2×→线条修复→2×）
-  late int _firstPass;
-  late int _secondPass;
+
+
   // SDR 转 HDR 4 档（0=关闭, 1=低·500 nit, 2=中·750 nit, 3=高·1000 nit）
-  late int _hdrTier;
+
   bool _showEnhancePanel = false;
-  static final Set<String> _extractedShaders = <String>{};
 
   String get _resumeKey => 'ir_emby_pos_$_curItemId';
 
@@ -142,9 +141,9 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     _curEmbySubStreams = widget.embySubtitleStreams;
     _danmakuEnabled = widget.settings.danmakuEnabled;
     _srTier = widget.settings.animeSrTier;
-    _firstPass = widget.settings.animeFirstPass;
-    _secondPass = widget.settings.animeSecondPass;
-    _hdrTier = widget.settings.sdrToHdrTier;
+
+
+
 
     SystemChrome.setPreferredOrientations([
       DeviceOrientation.landscapeLeft,
@@ -263,94 +262,69 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     return candidates.first;
   }
 
-  Future<String> _extractShaderAsset(String assetPath, String fileName) async {
-    final dir = await getTemporaryDirectory();
-    final shaderDir = Directory('${dir.path}/irinsho_shaders');
-    if (!await shaderDir.exists()) {
-      await shaderDir.create(recursive: true);
+  Future<void> _setMpv(String name, String value) async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      await platform.setProperty(name, value);
+    } catch (_) {
+      // Some builds do not expose every renderer option.
     }
-    final file = File('${shaderDir.path}/$fileName');
-    if (!_extractedShaders.contains(fileName) || !await file.exists()) {
-      final data = await rootBundle.loadString(assetPath);
-      await file.writeAsString(data, flush: true);
-      _extractedShaders.add(fileName);
+  }
+
+  Future<String> _sharpShader(int tier) async {
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}/lumiark-line-v2-$tier.glsl');
+    if (!await file.exists()) {
+      final source = await rootBundle.loadString('assets/shaders/line_sharp.glsl');
+      final strength = [0.0, 0.45, 0.7, 1.0, 1.3][tier];
+      await file.writeAsString(source.replaceFirst('STRENGTH 0.65', 'STRENGTH $strength'), flush: true);
     }
     return file.path;
   }
 
-  /// 组合应用 Anime4K 双阶段管线（首段处理 + 后续处理）+ 非变暗 SDR 转 HDR 逆色调映射增强
   Future<void> _applyVideoEnhancements() async {
-    final platform = _player.platform;
-    if (platform is! NativePlayer) return;
-    try {
-      final shaders = <String>[];
-
-      if (_srTier > 0) {
-        // 1. 首段处理：0=线条修复, 1=柔和修复, 2=放大降噪
-        if (_firstPass == 0) {
-          shaders.add(await _extractShaderAsset('assets/shaders/anime4k_sharp_restore.glsl', 'anime4k_sharp_restore.glsl'));
-        } else if (_firstPass == 1) {
-          shaders.add(await _extractShaderAsset('assets/shaders/anime4k_hq_clamp.glsl', 'anime4k_hq_clamp.glsl'));
-          shaders.add(await _extractShaderAsset('assets/shaders/anime4k_lite.glsl', 'anime4k_lite.glsl'));
-        } else {
-          shaders.add(await _extractShaderAsset('assets/shaders/anime4k_hq_clamp.glsl', 'anime4k_hq_clamp.glsl'));
-          shaders.add(await _extractShaderAsset('assets/shaders/anime4k_hq_restore.glsl', 'anime4k_hq_restore.glsl'));
-        }
-
-        // 2. 后续处理：0=Very Large 2× → Medium 2×, 1=Very Large 2× → 线条修复 → Medium 2×
-        if (_secondPass == 1) {
-          shaders.add(await _extractShaderAsset('assets/shaders/anime4k_hq_restore.glsl', 'anime4k_hq_restore.glsl'));
-          if (_srTier >= 3) {
-            shaders.add(await _extractShaderAsset('assets/shaders/anime4k_lite.glsl', 'anime4k_lite.glsl'));
-          }
-        } else if (_srTier >= 2) {
-          shaders.add(await _extractShaderAsset('assets/shaders/anime4k_lite.glsl', 'anime4k_lite.glsl'));
-        }
-
-        final isHigh = _srTier == 2 || _srTier == 4;
-        await platform.setProperty('scale', isHigh ? 'ewa_lanczossharp' : 'spline36');
-        await platform.setProperty('dscale', isHigh ? 'ewa_lanczossharp' : 'ewa_lanczos');
-        await platform.setProperty('cscale', isHigh ? 'ewa_lanczossharp' : 'spline36');
-        await platform.setProperty('scale-antiring', isHigh ? '0.8' : '0.65');
-        await platform.setProperty('sharpen', _srTier >= 3 ? '0.52' : '0.35');
-        await platform.setProperty('deband', isHigh ? 'yes' : 'no');
-      } else {
-        await platform.setProperty('scale', 'bilinear');
-        await platform.setProperty('dscale', 'bilinear');
-        await platform.setProperty('cscale', 'bilinear');
-        await platform.setProperty('scale-antiring', '0');
-        await platform.setProperty('sharpen', '0');
-        await platform.setProperty('deband', 'no');
-      }
-
-      // 关键修复：绝不要在 Android SDR 输出面上设置 target-peak=500/750/1000！
-      // libmpv 会把 203nit SDR 参考白压低到 0.25~0.40 导致整个画面严重变暗！
-      await platform.setProperty('target-peak', 'auto');
-      await platform.setProperty('hdr-compute-peak', 'no');
-
-      // SDR 转 HDR 感知高光扩张与通透度增强（永不变暗）
-      if (_hdrTier > 0) {
-        shaders.add(await _extractShaderAsset('assets/shaders/sdr_to_hdr.glsl', 'sdr_to_hdr.glsl'));
-        final brightness = _hdrTier == 1 ? '2' : (_hdrTier == 2 ? '4' : '6');
-        final contrast = _hdrTier == 1 ? '8' : (_hdrTier == 2 ? '14' : '20');
-        final gamma = _hdrTier == 1 ? '6' : (_hdrTier == 2 ? '10' : '14');
-        final saturation = _hdrTier == 1 ? '10' : (_hdrTier == 2 ? '16' : '22');
-        await platform.setProperty('brightness', brightness);
-        await platform.setProperty('contrast', contrast);
-        await platform.setProperty('gamma', gamma);
-        await platform.setProperty('saturation', saturation);
-      } else {
-        await platform.setProperty('brightness', '0');
-        await platform.setProperty('contrast', '0');
-        await platform.setProperty('gamma', '0');
-        await platform.setProperty('saturation', '0');
-      }
-
-      final sep = Platform.isWindows ? ';' : ':';
-      await platform.setProperty('glsl-shaders', shaders.join(sep));
-    } catch (_) {}
+    final shaders = <String>[];
+    if (_srTier > 0) {
+      shaders.add(await _sharpShader(_srTier));
+    }
+    await _setMpv('scale', _srTier >= 3 ? 'ewa_lanczossharp' : 'spline36');
+    await _setMpv('dscale', 'mitchell');
+    await _setMpv('cscale', 'spline36');
+    await _setMpv('scale-antiring', '0.7');
+    await _setMpv('sharpen', '0');
+    await _setMpv('deband', 'no');
+    await _setMpv('target-peak', 'auto');
+    await _setMpv('hdr-compute-peak', 'auto');
+    await _setMpv('brightness', '0');
+    await _setMpv('contrast', '0');
+    await _setMpv('gamma', '0');
+    await _setMpv('saturation', '0');
+    await _setMpv('glsl-shaders', shaders.join(Platform.isWindows ? ';' : ':'));
   }
 
+  Future<void> _openNativeHdr() async {
+    if (!Platform.isAndroid) return;
+    final wasPlaying = _playing;
+    await _player.pause();
+    final start = _position;
+    try {
+      final result = await const MethodChannel('lumiark/native_hdr').invokeMapMethod<String, dynamic>(
+        'play', {'url': _curStreamUrl, 'position': start.inMilliseconds},
+      );
+      if (!mounted) return;
+      final ms = (result?['position'] as num?)?.toInt() ?? 0;
+      if (ms > 0) {
+        final position = Duration(milliseconds: ms);
+        await _persistPosition(_resumeKey, position, _duration);
+        await _player.seek(position);
+      }
+    } catch (_) {
+      if (mounted) _flashHud(Icons.error_outline, '无法打开原生播放器');
+    } finally {
+      if (mounted && wasPlaying) await _player.play();
+    }
+  }
   void _finishInitialLoading() {
     if (!_initialLoading) return;
     final elapsed = DateTime.now().difference(_loadStartedAt).inMilliseconds;
@@ -1657,13 +1631,16 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                                         case 1: _showAudioSheet(); break;
                                         case 2: _showSuperResSheet(); break;
                                         case 3: _showDanmakuSheet(); break;
+                                        case 4: _openNativeHdr(); break;
                                       }
                                     },
-                                    itemBuilder: (_) => const [
-                                      PopupMenuItem(value: 0, child: Text('字幕与样式')),
-                                      PopupMenuItem(value: 1, child: Text('音频轨道')),
-                                      PopupMenuItem(value: 2, child: Text('画面增强')),
-                                      PopupMenuItem(value: 3, child: Text('弹幕')),
+                                    itemBuilder: (_) => [
+                                      const PopupMenuItem(value: 0, child: Text('字幕与样式')),
+                                      const PopupMenuItem(value: 1, child: Text('音频轨道')),
+                                      const PopupMenuItem(value: 2, child: Text('画面增强')),
+                                      const PopupMenuItem(value: 3, child: Text('弹幕')),
+                                      if (Platform.isAndroid)
+                                        const PopupMenuItem(value: 4, child: Text('原生 HDR 播放')),
                                     ],
                                   ),
                                   TextButton(
@@ -1728,14 +1705,14 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     _EnhanceDropdownRow(
-                                      label: 'Anime4K',
+                                      label: '线条锐化',
                                       valueLabel: AppSettings.animeSrLabelFor(_srTier),
                                       options: const [
                                         (0, '关闭'),
-                                        (1, '细节复原 · 快速'),
-                                        (2, '细节复原 · 高质量'),
-                                        (3, '强化细节复原 · 快速'),
-                                        (4, '强化细节复原 · 高质量'),
+                                        (1, '轻度'),
+                                        (2, '标准'),
+                                        (3, '强'),
+                                        (4, '极强'),
                                       ],
                                       selectedValue: _srTier,
                                       onSelected: (v) async {
@@ -1744,95 +1721,27 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                                         await _applyVideoEnhancements();
                                       },
                                     ),
-                                    if (_srTier > 0) ...[
-                                      const SizedBox(height: 12),
-                                      const Text('首段处理', style: TextStyle(color: Colors.white54, fontSize: 12, fontWeight: FontWeight.w600)),
-                                      const SizedBox(height: 6),
-                                      Wrap(
-                                        spacing: 6,
-                                        runSpacing: 6,
-                                        children: [
-                                          for (final (code, label) in const [(0, '线条修复'), (1, '柔和修复'), (2, '放大降噪')])
-                                            ChoiceChip(
-                                              label: Text(label),
-                                              selected: _firstPass == code,
-                                              showCheckmark: false,
-                                              visualDensity: VisualDensity.compact,
-                                              selectedColor: const Color(0x3338BDF8),
-                                              backgroundColor: Colors.white.withValues(alpha: 0.06),
-                                              side: BorderSide(
-                                                color: _firstPass == code ? const Color(0xFF38BDF8) : Colors.white12,
-                                                width: 1,
-                                              ),
-                                              labelStyle: TextStyle(
-                                                color: _firstPass == code ? Colors.white : Colors.white60,
-                                                fontSize: 11.5,
-                                                fontWeight: _firstPass == code ? FontWeight.w700 : FontWeight.w500,
-                                              ),
-                                              onSelected: (_) async {
-                                                setState(() => _firstPass = code);
-                                                await widget.settings.setAnimeFirstPass(code);
-                                                await _applyVideoEnhancements();
-                                              },
-                                            ),
-                                        ],
+                                    if (_srTier > 0)
+                                      const Padding(
+                                        padding: EdgeInsets.only(top: 10),
+                                        child: Text('亮度细节锐化，抑制白边与平坦区域噪声。',
+                                          style: TextStyle(color: Colors.white60, fontSize: 12)),
                                       ),
-                                      const SizedBox(height: 10),
-                                      const Text('后续处理', style: TextStyle(color: Colors.white54, fontSize: 12, fontWeight: FontWeight.w600)),
-                                      const SizedBox(height: 6),
-                                      Wrap(
-                                        spacing: 6,
-                                        runSpacing: 6,
-                                        children: [
-                                          for (final (code, label) in const [
-                                            (0, 'Very Large 2× → Medium 2×'),
-                                            (1, 'Very Large 2× → 线条修复 → Medium 2×'),
-                                          ])
-                                            ChoiceChip(
-                                              label: Text(label),
-                                              selected: _secondPass == code,
-                                              showCheckmark: false,
-                                              visualDensity: VisualDensity.compact,
-                                              selectedColor: const Color(0x3338BDF8),
-                                              backgroundColor: Colors.white.withValues(alpha: 0.06),
-                                              side: BorderSide(
-                                                color: _secondPass == code ? const Color(0xFF38BDF8) : Colors.white12,
-                                                width: 1,
-                                              ),
-                                              labelStyle: TextStyle(
-                                                color: _secondPass == code ? Colors.white : Colors.white60,
-                                                fontSize: 11,
-                                                fontWeight: _secondPass == code ? FontWeight.w700 : FontWeight.w500,
-                                              ),
-                                              onSelected: (_) async {
-                                                setState(() => _secondPass = code);
-                                                await widget.settings.setAnimeSecondPass(code);
-                                                await _applyVideoEnhancements();
-                                              },
-                                            ),
-                                        ],
-                                      ),
-                                    ],
                                     const Padding(
                                       padding: EdgeInsets.symmetric(vertical: 14),
                                       child: Divider(height: 1, color: Colors.white12),
                                     ),
-                                    _EnhanceDropdownRow(
-                                      label: 'SDR 转 HDR',
-                                      valueLabel: AppSettings.sdrToHdrLabelFor(_hdrTier),
-                                      options: const [
-                                        (0, '关闭'),
-                                        (1, '低 · 500 nit'),
-                                        (2, '中 · 750 nit'),
-                                        (3, '高 · 1000 nit'),
-                                      ],
-                                      selectedValue: _hdrTier,
-                                      onSelected: (v) async {
-                                        setState(() => _hdrTier = v);
-                                        await widget.settings.setSdrToHdrTier(v);
-                                        await _applyVideoEnhancements();
-                                      },
-                                    ),
+                                    const Text('HDR 原生输出', style: TextStyle(
+                                      color: Colors.white, fontWeight: FontWeight.w700)),
+                                    const SizedBox(height: 6),
+                                    const Text('HDR 片源可使用 Android 原生播放器。需要支持 HDR 的屏幕和解码器。SDR 片源保持 SDR。',
+                                      style: TextStyle(color: Colors.white60, fontSize: 12, height: 1.4)),
+                                    if (Platform.isAndroid)
+                                      TextButton.icon(
+                                        onPressed: _openNativeHdr,
+                                        icon: const Icon(Icons.hdr_on_rounded),
+                                        label: const Text('使用原生 HDR 播放'),
+                                      ),
                                     const SizedBox(height: 16),
                                     Row(
                                       children: [
@@ -1841,14 +1750,14 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                                           height: 7,
                                           decoration: BoxDecoration(
                                             shape: BoxShape.circle,
-                                            color: (_srTier > 0 || _hdrTier > 0)
+                                            color: _srTier > 0
                                                 ? const Color(0xFF4ADE80)
                                                 : Colors.white30,
                                           ),
                                         ),
                                         const SizedBox(width: 8),
                                         Text(
-                                          (_srTier > 0 || _hdrTier > 0) ? '已生效' : '未启用增强',
+                                          _srTier > 0 ? '已启用锐化' : '未启用锐化',
                                           style: const TextStyle(color: Colors.white60, fontSize: 12.5, fontWeight: FontWeight.w600),
                                         ),
                                       ],

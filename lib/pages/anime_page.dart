@@ -605,7 +605,13 @@ class _AnimePageState extends State<AnimePage> {
                               right: 20,
                               bottom: 26,
                               child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
+                                  const Text('FEATURED  /  推荐',
+                                    style: TextStyle(color: Color(0xFFB3A6FF), fontSize: 10,
+                                      fontWeight: FontWeight.w700, letterSpacing: 1.8)),
+                                  const SizedBox(height: 8),
                                   MediaLogoTitle(
                                     tmdbApiKey: s.tmdbApiKey,
                                     title: slide.title,
@@ -614,7 +620,7 @@ class _AnimePageState extends State<AnimePage> {
                                     preferMovie: slide.preferMovie,
                                     maxHeight: 82,
                                     maxWidth: 270,
-                                    alignment: Alignment.center,
+                                    alignment: Alignment.centerLeft,
                                     fallbackStyle: const TextStyle(
                                       color: Colors.white,
                                       fontSize: 27,
@@ -626,7 +632,7 @@ class _AnimePageState extends State<AnimePage> {
                                   Wrap(
                                     spacing: 6,
                                     runSpacing: 6,
-                                    alignment: WrapAlignment.center,
+                                    alignment: WrapAlignment.start,
                                     children: [
                                       for (final g in slide.genres)
                                         Container(
@@ -657,7 +663,7 @@ class _AnimePageState extends State<AnimePage> {
                                         ? slide.overview.trim()
                                         : '点击查看详情与简介',
                                     maxLines: 2,
-                                    textAlign: TextAlign.center,
+                                    textAlign: TextAlign.start,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.45),
                                   ),

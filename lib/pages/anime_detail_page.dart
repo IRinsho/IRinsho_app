@@ -236,37 +236,52 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                       left: 20,
                       right: 20,
                       bottom: 12,
-                      child: Column(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          MediaLogoTitle(
-                            tmdbApiKey: s.tmdbApiKey,
-                            title: _item.displayTitle,
-                            fallbackLogoUrl: fallbackLogo,
-                            preferMovie: !_item.isSeries,
-                            maxHeight: 86,
-                            maxWidth: 280,
-                            alignment: Alignment.center,
-                            fallbackStyle: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 28,
-                              fontWeight: FontWeight.w800,
-                              shadows: [Shadow(color: Colors.black87, blurRadius: 14)],
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: SizedBox(
+                              width: 88,
+                              height: 132,
+                              child: Image.network(poster, fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => const ColoredBox(color: Color(0xFF252638))),
                             ),
                           ),
-                          const SizedBox(height: 12),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            alignment: WrapAlignment.center,
-                            children: [
-                              if (_item.productionYear > 0) _MetaPill(text: '${_item.productionYear}'),
-                              ..._item.genres.take(3).map((g) => _MetaPill(text: g)),
-                              if (_item.status.isNotEmpty)
-                                _MetaPill(
-                                  text: _item.status == 'Ended' ? '已完结' : '连载中',
-                                  color: const Color(0xFF10B981),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('LUMIARK  /  MEDIA',
+                                  style: TextStyle(color: Color(0xFFB3A6FF), fontSize: 10,
+                                    fontWeight: FontWeight.w700, letterSpacing: 1.8)),
+                                const SizedBox(height: 6),
+                                MediaLogoTitle(
+                                  tmdbApiKey: s.tmdbApiKey,
+                                  title: _item.displayTitle,
+                                  fallbackLogoUrl: fallbackLogo,
+                                  preferMovie: !_item.isSeries,
+                                  maxHeight: 64,
+                                  maxWidth: 220,
+                                  alignment: Alignment.centerLeft,
+                                  fallbackStyle: const TextStyle(color: Colors.white,
+                                    fontSize: 24, fontWeight: FontWeight.w800),
                                 ),
-                            ],
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    if (_item.productionYear > 0) _MetaPill(text: '${_item.productionYear}'),
+                                    ..._item.genres.take(2).map((g) => _MetaPill(text: g)),
+                                    if (_item.status.isNotEmpty)
+                                      _MetaPill(text: _item.status == 'Ended' ? '已完结' : '连载中'),
+                                  ],
+                                ),
+                              ],
+                            ),
                           ),
                         ],
                       ),

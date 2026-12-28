@@ -137,15 +137,15 @@ class AppSettings extends ChangeNotifier {
       case 0:
         return '关闭';
       case 1:
-        return '细节复原 · 快速';
+        return '轻度线条锐化';
       case 2:
-        return '细节复原 · 高质量';
+        return '标准线条锐化';
       case 3:
-        return '强化细节复原 · 快速';
+        return '强线条锐化';
       case 4:
-        return '强化细节复原 · 高质量';
+        return '极强线条锐化';
       default:
-        return '细节复原 · 快速';
+        return '轻度线条锐化';
     }
   }
 

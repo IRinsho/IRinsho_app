@@ -153,10 +153,10 @@ class _SettingsPageState extends State<SettingsPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('动漫超分画质档位', style: TextStyle(color: p.ink, fontSize: 15, fontWeight: FontWeight.w600)),
+                        Text('动漫线条锐化', style: TextStyle(color: p.ink, fontSize: 15, fontWeight: FontWeight.w600)),
                         const SizedBox(height: 4),
                         Text(
-                          '基于 libmpv 实时缩放/锐化/去色带管线，播放时也可随时切换',
+                          '增强亮度细节并限制白边，播放时也可切换强度',
                           style: TextStyle(color: p.ink3, fontSize: 12),
                         ),
                         const SizedBox(height: 10),

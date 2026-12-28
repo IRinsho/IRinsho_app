@@ -4,6 +4,11 @@ on:
   push:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      all_abis:
+        description: Build all Android architectures
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -21,7 +26,7 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
-          channel: stable
+          flutter-version: '3.50.4'
           cache: true
 
       - name: Read app version
@@ -38,8 +43,15 @@ jobs:
       - name: Ensure Android platform files
         run: |
           if [ ! -d "android" ]; then
-            flutter create --platforms=android --org xyz.irinsho --project-name irinsho_app .
+            flutter create --no-pub --platforms=android --org xyz.irinsho --project-name irinsho_app .
           fi
+
+      - name: Install native HDR playback
+        run: python3 tools/install_native_hdr.py
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       - name: Ensure network permission, app label and URL queries in AndroidManifest
         run: |
@@ -214,14 +226,18 @@ jobs:
         run: flutter pub get
 
       - name: Analyze Dart code
-        run: flutter analyze lib --no-fatal-infos --no-fatal-warnings
+        run: flutter analyze lib --no-pub --no-fatal-infos --no-fatal-warnings
 
       - name: Run regression tests
-        run: flutter test test/lumiark_test.dart test/episode_seasons_test.dart
+        run: flutter test --no-pub test/lumiark_test.dart test/episode_seasons_test.dart
 
       - name: Build release APK
         run: |
-          flutter build apk --release --split-per-abi \
+          TARGETS="android-arm64"
+          if [ "${{ inputs.all_abis }}" = "true" ]; then
+            TARGETS="android-arm,android-arm64,android-x64"
+          fi
+          flutter build apk --release --no-pub --split-per-abi --target-platform "$TARGETS" \
             --build-name="${{ steps.ver.outputs.version }}" \
             --build-number="${{ steps.ver.outputs.build }}" \
             --dart-define=APP_VERSION="${{ steps.ver.outputs.version }}" \
