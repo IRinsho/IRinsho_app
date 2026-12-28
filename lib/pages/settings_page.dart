@@ -7,6 +7,7 @@ import '../theme/ir_theme.dart';
 import '../widgets/bounce_tap.dart';
 import '../widgets/glass_update_dialog.dart';
 import '../widgets/liquid_glass.dart';
+import 'anime_page.dart';
 
 class SettingsPage extends StatefulWidget {
   final AppSettings settings;
@@ -34,6 +35,7 @@ class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _customSourceCtrl;
   bool _clearing = false;
   bool _checkingUpdate = false;
+  int _category = 0;
 
   @override
   void initState() {
@@ -72,6 +74,21 @@ class _SettingsPageState extends State<SettingsPage> {
           body: ListView(
             padding: const EdgeInsets.fromLTRB(18, 8, 18, 42),
             children: [
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(children: [
+                  for (var i = 0; i < 5; i++) Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(['外观与阅读', '播放与番剧', '服务器', '同步与数据', '关于'][i]),
+                      selected: _category == i,
+                      onSelected: (_) => setState(() => _category = i),
+                    ),
+                  ),
+                ]),
+              ),
+              const SizedBox(height: 18),
+              if (_category == 0) ...[
               _SectionTitle(label: '外观与动效', p: p),
               _SettingsCard(
                 p: p,
@@ -143,7 +160,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ],
               ),
-              const SizedBox(height: 22),
+              ],
+              if (_category == 1) ...[
               _SectionTitle(label: '番剧、TMDB 与弹幕', p: p),
               _SettingsCard(
                 p: p,
@@ -423,6 +441,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ],
               ),
+              ],
+              if (_category == 0) ...[
               const SizedBox(height: 22),
               _SectionTitle(label: '阅读排版', p: p),
               _SettingsCard(
@@ -472,7 +492,20 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ],
               ),
-              const SizedBox(height: 22),
+              ],
+              if (_category == 2) ...[
+              _SectionTitle(label: '影音服务器', p: p),
+              _SettingsCard(p: p, children: [ListTile(
+                leading: Icon(Icons.dns_rounded, color: p.accentLight),
+                title: Text('Emby 服务器', style: TextStyle(color: p.ink)),
+                subtitle: Text(s.hasEmbyConfig ? s.embyServerUrl : '尚未连接', style: TextStyle(color: p.ink3)),
+                trailing: Icon(Icons.chevron_right_rounded, color: p.ink3),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => AnimePage(settings: s, serverOnly: true),
+                )),
+              )]),
+              ],
+              if (_category == 3) ...[
               _SectionTitle(label: '同步与缓存', p: p),
               _SettingsCard(
                 p: p,
@@ -569,7 +602,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ],
               ),
-              const SizedBox(height: 22),
+              ],
+              if (_category == 4) ...[
               _SectionTitle(label: '关于与更新', p: p),
               _SettingsCard(
                 p: p,
@@ -622,6 +656,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ],
               ),
+              ],
             ],
           ),
         );

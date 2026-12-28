@@ -14,6 +14,7 @@ import 'state/app_settings.dart';
 import 'theme/ir_theme.dart';
 import 'widgets/glass_dock.dart';
 import 'widgets/glass_update_dialog.dart';
+import 'widgets/media_motion.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -65,6 +66,12 @@ class _ArchiveShellState extends State<ArchiveShell> {
 
   void _selectTab(int index) {
     if (index < 0 || index > 5) return;
+    if (index == 4 && _data != null) {
+      Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => AtlasPage(data: _data!, settings: widget.settings),
+      ));
+      return;
+    }
     setState(() {
       _visited.add(index);
       _tab = index;
@@ -165,18 +172,36 @@ class _ArchiveShellState extends State<ArchiveShell> {
       ),
     ];
 
-    return Scaffold(
-      extendBody: true,
-      body: IndexedStack(
+    final content = FadingIndexedStack(
         index: _tab,
+        motion: widget.settings.springMotion,
         children: [
           for (var i = 0; i < pages.length; i++)
-            TickerMode(
-              enabled: _tab == i,
-              child: _visited.contains(i) ? pages[i] : const SizedBox.shrink(),
-            ),
+            _visited.contains(i) ? pages[i] : const SizedBox.shrink(),
         ],
-      ),
+      );
+    if (MediaQuery.sizeOf(context).width >= 900) {
+      return Scaffold(body: SafeArea(child: Row(children: [
+        NavigationRail(
+          extended: MediaQuery.sizeOf(context).width >= 1200,
+          labelType: MediaQuery.sizeOf(context).width >= 1200 ? NavigationRailLabelType.none : NavigationRailLabelType.all,
+          selectedIndex: _dockTabs.indexOf(_tab).clamp(0, 4),
+          onDestinationSelected: (i) => _selectTab(_dockTabs[i]),
+          destinations: const [
+            NavigationRailDestination(icon: Icon(Icons.home_rounded), label: Text('首页')),
+            NavigationRailDestination(icon: Icon(Icons.article_rounded), label: Text('笔记')),
+            NavigationRailDestination(icon: Icon(Icons.live_tv_rounded), label: Text('番剧')),
+            NavigationRailDestination(icon: Icon(Icons.photo_library_rounded), label: Text('相册')),
+            NavigationRailDestination(icon: Icon(Icons.person_rounded), label: Text('我的')),
+          ],
+        ),
+        const VerticalDivider(width: 1),
+        Expanded(child: content),
+      ])));
+    }
+    return Scaffold(
+      extendBody: true,
+      body: content,
       bottomNavigationBar: SafeArea(
         minimum: const EdgeInsets.fromLTRB(16, 0, 16, 14),
         child: ListenableBuilder(
@@ -184,7 +209,7 @@ class _ArchiveShellState extends State<ArchiveShell> {
           builder: (context, _) => GlassDock(
             currentIndex: _dockTabs.contains(_tab) ? _dockTabs.indexOf(_tab) : 4,
             blurSigma: widget.settings.glassBlur,
-            springMotion: widget.settings.springMotion,
+            springMotion: widget.settings.springMotion && !MediaQuery.disableAnimationsOf(context),
             onChanged: (i) => _selectTab(_dockTabs[i]),
           ),
         ),

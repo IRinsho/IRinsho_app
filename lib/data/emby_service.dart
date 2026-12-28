@@ -72,6 +72,7 @@ class EmbyStreamInfo {
   final int width;
   final int height;
   final String bitDepth;
+  final String videoRange;
   final double frameRate;
   final bool isDefault;
   final bool isExternal;
@@ -85,6 +86,7 @@ class EmbyStreamInfo {
     this.width = 0,
     this.height = 0,
     this.bitDepth = '',
+    this.videoRange = '',
     this.frameRate = 0,
     this.isDefault = false,
     this.isExternal = false,
@@ -101,10 +103,20 @@ class EmbyStreamInfo {
       width: (json['Width'] as num?)?.toInt() ?? 0,
       height: (json['Height'] as num?)?.toInt() ?? 0,
       bitDepth: bd != null ? '$bd bit' : '',
+      videoRange: _videoRange(json),
       frameRate: ((json['RealFrameRate'] ?? json['AverageFrameRate']) as num?)?.toDouble() ?? 0,
       isDefault: json['IsDefault'] == true,
       isExternal: json['IsExternal'] == true,
     );
+  }
+
+  static String _videoRange(Map<String, dynamic> json) {
+    final range = '${json['VideoRange'] ?? ''} ${json['VideoRangeType'] ?? ''} ${json['ColorTransfer'] ?? ''}'.toUpperCase();
+    if (range.contains('DOVI') || range.contains('DOLBY VISION')) return 'Dolby Vision';
+    if (range.contains('HLG') || range.contains('ARIB')) return 'HLG';
+    if (range.contains('HDR10') || range.contains('2084') || range.contains('HDR')) return 'HDR';
+    if (range.contains('SDR') || range.contains('BT709')) return 'SDR';
+    return '';
   }
 }
 
@@ -148,6 +160,7 @@ class EmbyMediaSource {
         badges.add('${video.height}p');
       }
       if (video.codec.isNotEmpty) badges.add(video.codec);
+      if (video.videoRange.isNotEmpty) badges.add(video.videoRange);
     }
     if (container.isNotEmpty) badges.add(container);
     if (audio != null && audio.codec.isNotEmpty) badges.add(audio.codec);

@@ -7,6 +7,7 @@ import '../data/episode_seasons.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import '../widgets/bounce_tap.dart';
+import '../widgets/artwork_accent.dart';
 import '../widgets/media_logo_title.dart';
 import 'player_page.dart';
 
@@ -159,7 +160,7 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
     final badges = source?.specBadges ?? const <String>[];
     final overviewText = _item.overview.trim();
 
-    return Scaffold(
+    return ArtworkAccent(url: backdrop, builder: (context, accent) => Scaffold(
       backgroundColor: const Color(0xFF0E1428),
       body: DecoratedBox(
         decoration: const BoxDecoration(
@@ -254,8 +255,8 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text('LUMIARK  /  MEDIA',
-                                  style: TextStyle(color: Color(0xFFB3A6FF), fontSize: 10,
+                                Text('LUMIARK  /  MEDIA',
+                                  style: TextStyle(color: accent, fontSize: 10,
                                     fontWeight: FontWeight.w700, letterSpacing: 1.8)),
                                 const SizedBox(height: 6),
                                 MediaLogoTitle(
@@ -291,7 +292,12 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
               ),
             ),
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(18, 6, 18, 48),
+              padding: EdgeInsets.fromLTRB(
+                ((MediaQuery.sizeOf(context).width - 900) / 2).clamp(18.0, double.infinity),
+                6,
+                ((MediaQuery.sizeOf(context).width - 900) / 2).clamp(18.0, double.infinity),
+                48,
+              ),
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
                   // 播放主按钮 + 右侧收藏 / 刷新按钮组
@@ -416,7 +422,16 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                       ],
                     ),
                     const SizedBox(height: 10),
-                    SingleChildScrollView(
+                    if (_seasons.length > 3)
+                      DropdownButton<int>(
+                        value: _selectedSeason,
+                        dropdownColor: const Color(0xFF1B2036),
+                        style: const TextStyle(color: Colors.white, fontSize: 14),
+                        items: [for (final season in _seasons.keys)
+                          DropdownMenuItem(value: season, child: Text(seasonLabel(season)))],
+                        onChanged: (season) => setState(() => _selectedSeason = season),
+                      )
+                    else SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
                         children: [
@@ -434,12 +449,16 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                     ),
                     const SizedBox(height: 12),
                     SizedBox(
-                      height: 186,
-                      child: ListView.separated(
+                      height: MediaQuery.sizeOf(context).width >= 700 ? 370 : 186,
+                      child: GridView.builder(
                         scrollDirection: Axis.horizontal,
                         key: ValueKey(_selectedSeason),
                         itemCount: seasonEpisodes.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 12),
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: MediaQuery.sizeOf(context).width >= 700 ? 2 : 1,
+                          mainAxisSpacing: 12, crossAxisSpacing: 8,
+                          childAspectRatio: 186 / 204,
+                        ),
                         itemBuilder: (_, i) {
                           final ep = seasonEpisodes[i];
                           final epImg = ep.hasPrimaryImage
@@ -464,6 +483,10 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                                             fit: BoxFit.cover,
                                             errorBuilder: (_, __, ___) => Container(color: const Color(0xFF1A2138)),
                                           ),
+                                          if (ep.played)
+                                            const Positioned(top: 6, right: 6, child: Icon(
+                                              Icons.check_circle_rounded, color: Color(0xFF4ADE80), size: 20,
+                                            )),
                                           if (ep.progressFraction > 0)
                                             Positioned(
                                               left: 0,
@@ -473,7 +496,7 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                                                 value: ep.progressFraction,
                                                 minHeight: 3,
                                                 backgroundColor: Colors.white24,
-                                                valueColor: const AlwaysStoppedAnimation(Color(0xFF3B82F6)),
+                                                valueColor: AlwaysStoppedAnimation(accent),
                                               ),
                                             ),
                                         ],
@@ -485,7 +508,7 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                                     '${ep.episodeCode} · ${ep.name}',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(color: Color(0xFF60A5FA), fontSize: 13, fontWeight: FontWeight.w700),
+                                    style: TextStyle(color: accent, fontSize: 13, fontWeight: FontWeight.w700),
                                   ),
                                   const SizedBox(height: 3),
                                   Text(
@@ -692,7 +715,7 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 

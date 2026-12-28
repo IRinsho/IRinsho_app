@@ -206,6 +206,7 @@ class _GlassDockState extends State<GlassDock> with SingleTickerProviderStateMix
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(999),
                   child: BackdropFilter(
+                    enabled: !MediaQuery.highContrastOf(context) && widget.blurSigma > 0,
                     filter: ImageFilter.blur(
                       sigmaX: widget.blurSigma + (_dragging ? 4 : 0),
                       sigmaY: widget.blurSigma + (_dragging ? 4 : 0),
@@ -317,7 +318,7 @@ class _GlassDockState extends State<GlassDock> with SingleTickerProviderStateMix
                                                 maxLines: 1,
                                                 softWrap: false,
                                                 style: TextStyle(
-                                                  fontSize: 9.6,
+                                                  fontSize: 10.5,
                                                   height: 1.0,
                                                   fontWeight: isNearest ? FontWeight.w700 : FontWeight.w500,
                                                   color: itemColor.withValues(alpha: 0.65 + eased * 0.35),

@@ -24,7 +24,7 @@ class _BounceTapState extends State<BounceTap> {
   bool _down = false;
 
   void _setDown(bool v) {
-    if (!widget.enabled || _down == v) return;
+    if (!widget.enabled || MediaQuery.disableAnimationsOf(context) || _down == v) return;
     setState(() => _down = v);
   }
 

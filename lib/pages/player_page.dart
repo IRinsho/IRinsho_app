@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/dandanplay_service.dart';
 import '../data/emby_service.dart';
 import '../data/episode_seasons.dart';
+import '../data/playback_chapters.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import '../widgets/danmaku_overlay.dart';
@@ -77,9 +78,16 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   late int? _curEpNum;
   late String _curStreamUrl;
   late String _curMediaSourceId;
+  List<String> _curSpecBadges = const [];
   List<EmbyStreamInfo> _curEmbySubStreams = const [];
   bool _autoPickedSub = false;
   String? _preloadedNextId;
+  List<PlaybackChapter> _chapters = const [];
+  Duration? _sliderPreview;
+  Duration _dragBase = Duration.zero;
+  bool _cancelNext = false;
+  bool _advancing = false;
+  StreamSubscription<bool>? _completedSub;
   int _lastReportedSec = -1;
 
   Duration _position = Duration.zero;
@@ -130,6 +138,32 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
 
   String get _resumeKey => 'ir_emby_pos_$_curItemId';
 
+  EmbyMediaItem? get _nextEpisode {
+    final index = widget.episodesQueue.indexWhere((e) => e.id == _curItemId);
+    return index >= 0 && index + 1 < widget.episodesQueue.length ? widget.episodesQueue[index + 1] : null;
+  }
+
+  PlaybackChapter? _chapterAt(Duration position) {
+    PlaybackChapter? found;
+    for (final chapter in _chapters) {
+      if (chapter.start > position) break;
+      found = chapter;
+    }
+    return found;
+  }
+
+  Future<void> _loadChapters() async {
+    final id = _curItemId;
+    if (!widget.settings.hasEmbyConfig || id.startsWith('direct_')) return;
+    try {
+      final chapters = await fetchPlaybackChapters(server: widget.settings.embyServerUrl,
+        apiKey: widget.settings.embyApiKey, itemId: id);
+      if (mounted && _curItemId == id) setState(() => _chapters = chapters);
+    } catch (_) {
+      // Chapter metadata is optional.
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -138,6 +172,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     _curEpNum = widget.episodeNumber;
     _curStreamUrl = widget.streamUrl;
     _curMediaSourceId = widget.mediaSourceId;
+    _curSpecBadges = widget.specBadges;
     _curEmbySubStreams = widget.embySubtitleStreams;
     _danmakuEnabled = widget.settings.danmakuEnabled;
     _srTier = widget.settings.animeSrTier;
@@ -402,6 +437,11 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       }
       setState(() => _error = err);
     });
+    _completedSub = _player.stream.completed.listen((completed) async {
+      if (!completed || !mounted || _cancelNext || _advancing || _nextEpisode == null) return;
+      _advancing = true;
+      try { await _playNextEpisode(); } finally { _advancing = false; }
+    });
     _posSub = _player.stream.position.listen((pos) {
       if (!mounted) return;
       if (_error != null && pos > Duration.zero) {
@@ -448,6 +488,9 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   Future<void> _openCurrentMedia({int serverTicks = 0}) async {
     try {
       setState(() {
+        _chapters = const [];
+        _sliderPreview = null;
+        _cancelNext = false;
         _error = null;
         _initialLoading = true;
         _hasFirstFrame = false;
@@ -457,6 +500,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
         _duration = Duration.zero;
         _loadStartedAt = DateTime.now();
       });
+      unawaited(_loadChapters());
       final prefs = await SharedPreferences.getInstance();
       final savedSec = prefs.getInt(_resumeKey) ?? 0;
       final start = serverTicks > 0
@@ -486,6 +530,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       _curEpNum = ep.indexNumber > 0 ? ep.indexNumber : null;
       _curStreamUrl = url;
       _curMediaSourceId = src?.id ?? '';
+      _curSpecBadges = src?.specBadges ?? const [];
       _curEmbySubStreams = (src?.streams ?? const []).where((st) => st.type == 'Subtitle').toList();
       _comments = const [];
       _autoPickedSub = false;
@@ -603,6 +648,56 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       deltaSeconds >= 0 ? Icons.fast_forward_rounded : Icons.fast_rewind_rounded,
       deltaSeconds >= 0 ? '快进 ${deltaSeconds}s' : '快退 ${-deltaSeconds}s',
     );
+  }
+
+  Widget _seekPreviewCard(Duration position) {
+    final chapter = _chapterAt(position);
+    return LiquidGlassBox(
+      borderRadius: BorderRadius.circular(16), blur: 12,
+      tint: const Color(0xCC111522),
+      child: SizedBox(width: 150, child: Column(mainAxisSize: MainAxisSize.min, children: [
+        if (chapter?.imageUrl != null)
+          ClipRRect(borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+            child: AspectRatio(aspectRatio: 16 / 9, child: Image.network(chapter!.imageUrl!, fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => const ColoredBox(color: Color(0xFF202438))))),
+        Padding(padding: const EdgeInsets.all(8), child: Column(children: [
+          Text(_fmt(position), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+          if (chapter != null) Text(chapter.name, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white70, fontSize: 11)),
+        ])),
+      ])),
+    );
+  }
+
+  Future<void> _showPlaybackSettings() async {
+    final choice = await showModalBottomSheet<int>(context: context, backgroundColor: Colors.transparent,
+      isScrollControlled: true, builder: (ctx) => SafeArea(child: Padding(
+        padding: const EdgeInsets.all(12), child: LiquidGlassBox(
+          borderRadius: BorderRadius.circular(24), tint: const Color(0xE0181C2E), blur: 16,
+          child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Padding(padding: EdgeInsets.all(14), child: Text('播放设置',
+              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700))),
+            for (final item in [
+              (Icons.subtitles_rounded, '字幕与样式'), (Icons.audiotrack_rounded, '音频轨道'),
+              (Icons.auto_awesome_rounded, '画面锐化'), (Icons.forum_rounded, '弹幕'),
+              if (Platform.isAndroid) (Icons.hdr_on_rounded, '原生 HDR 播放'),
+            ]) ListTile(leading: Icon(item.$1, color: Colors.white70),
+              title: Text(item.$2, style: const TextStyle(color: Colors.white)),
+              trailing: const Icon(Icons.chevron_right_rounded, color: Colors.white54),
+              onTap: () => Navigator.of(ctx).pop(
+                item.$2 == '字幕与样式' ? 0 : item.$2 == '音频轨道' ? 1 :
+                item.$2 == '画面锐化' ? 2 : item.$2 == '弹幕' ? 3 : 4)),
+          ])),
+        ),
+      ))));
+    if (!mounted) return;
+    switch (choice) {
+      case 0: _showSubtitleSheet(); break;
+      case 1: _showAudioSheet(); break;
+      case 2: _showSuperResSheet(); break;
+      case 3: _showDanmakuSheet(); break;
+      case 4: await _openNativeHdr(); break;
+    }
   }
 
   Future<void> _cycleSpeed() async {
@@ -1092,6 +1187,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     _hudHideTimer?.cancel();
     _loadAnim.dispose();
     _posSub?.cancel();
+    _completedSub?.cancel();
     _bufSub?.cancel();
     _tracksSub?.cancel();
     _trackSub?.cancel();
@@ -1106,7 +1202,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     final maxMs = _duration.inMilliseconds > 0 ? _duration.inMilliseconds.toDouble() : 1.0;
     final curMs = _position.inMilliseconds.clamp(0, maxMs.toInt()).toDouble();
     final logoTitle = (widget.seriesName?.trim().isNotEmpty ?? false) ? widget.seriesName!.trim() : _curTitle;
-    final resBadge = widget.specBadges.isNotEmpty ? widget.specBadges.first : '';
+    final resBadge = _curSpecBadges.isNotEmpty ? _curSpecBadges.first : '';
+    final rangeBadge = _curSpecBadges.where((b) => const ['HDR', 'HLG', 'Dolby Vision', 'SDR'].contains(b)).firstOrNull;
     final screenW = MediaQuery.of(context).size.width;
 
     return Scaffold(
@@ -1155,6 +1252,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
         onHorizontalDragStart: (d) {
           if (_locked || _initialLoading || _duration <= Duration.zero) return;
           _dragStartX = d.localPosition.dx;
+          _dragBase = _position;
           _seekPreview = _position;
           setState(() => _gestureMode = _GestureMode.seek);
         },
@@ -1162,7 +1260,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
           if (_gestureMode != _GestureMode.seek) return;
           final dx = d.localPosition.dx - _dragStartX;
           final deltaSec = (dx / 6.0).round(); // 每 6px 约 1 秒
-          final target = _position + Duration(seconds: deltaSec);
+          final target = _dragBase + Duration(seconds: deltaSec);
           final clamped = target < Duration.zero
               ? Duration.zero
               : (target > _duration ? _duration : target);
@@ -1416,6 +1514,20 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                   ),
                 ),
               ),
+            if (!_showControls && !_locked && _playing && !_cancelNext && _nextEpisode != null &&
+                _duration > Duration.zero && _duration - _position <= const Duration(seconds: 10) && _position < _duration)
+              Positioned(right: 20, bottom: 20, child: SafeArea(child: LiquidGlassBox(
+                borderRadius: BorderRadius.circular(18), blur: 12, tint: const Color(0xD0181C2E),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text('下一集 · ${(_duration - _position).inSeconds + 1} 秒后播放',
+                    style: const TextStyle(color: Colors.white, fontSize: 12)),
+                  IconButton(tooltip: '立即播放下一集', onPressed: _playNextEpisode,
+                    icon: const Icon(Icons.skip_next_rounded, color: Colors.white)),
+                  IconButton(tooltip: '取消连播', onPressed: () => setState(() => _cancelNext = true),
+                    icon: const Icon(Icons.close_rounded, color: Colors.white70)),
+                ]),
+              ))),
             // 图 6：全套播放控制界面
             if (_showControls && !_initialLoading)
               Container(
@@ -1452,6 +1564,10 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                                   style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800),
                                 ),
                               ),
+                            ],
+                            if (!_locked && rangeBadge != null) ...[
+                              const SizedBox(width: 6),
+                              Text('$rangeBadge 源', style: const TextStyle(color: Colors.white70, fontSize: 11)),
                             ],
                             const SizedBox(width: 10),
                             if (!_locked)
@@ -1529,12 +1645,12 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                                   ),
                                 ],
                               ),
-                              if (widget.specBadges.isNotEmpty) ...[
+                              if (_curSpecBadges.isNotEmpty) ...[
                                 const SizedBox(height: 5),
                                 Wrap(
                                   spacing: 5,
                                   runSpacing: 4,
-                                  children: widget.specBadges
+                                  children: _curSpecBadges
                                       .take(8)
                                       .map(
                                         (b) => Container(
@@ -1575,6 +1691,17 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                                             ),
                                           ),
                                         ),
+                                        if (_chapters.isNotEmpty && _duration > Duration.zero)
+                                          Positioned.fill(child: IgnorePointer(child: LayoutBuilder(builder: (_, constraints) {
+                                            final width = (constraints.maxWidth - 44).clamp(0.0, double.infinity);
+                                            return Stack(children: [
+                                              for (final chapter in _chapters.skip(1))
+                                                if (chapter.start < _duration)
+                                                  Positioned(left: 22 + width * chapter.start.inMilliseconds / _duration.inMilliseconds,
+                                                    top: (constraints.maxHeight - 7) / 2,
+                                                    child: Container(width: 2, height: 7, color: Colors.white70)),
+                                            ]);
+                                          }))),
                                         SliderTheme(
                                           data: SliderTheme.of(context).copyWith(
                                             trackHeight: 3,
@@ -1584,10 +1711,15 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                                             thumbColor: Colors.white,
                                           ),
                                           child: Slider(
-                                            value: curMs,
+                                            value: (_sliderPreview?.inMilliseconds.toDouble() ?? curMs).clamp(0.0, maxMs).toDouble(),
                                             min: 0,
                                             max: maxMs,
-                                            onChanged: (v) => _player.seek(Duration(milliseconds: v.toInt())),
+                                            onChangeStart: (v) => setState(() => _sliderPreview = Duration(milliseconds: v.toInt())),
+                                            onChanged: (v) => setState(() => _sliderPreview = Duration(milliseconds: v.toInt())),
+                                            onChangeEnd: (v) {
+                                              _player.seek(Duration(milliseconds: v.toInt()));
+                                              setState(() => _sliderPreview = null);
+                                            },
                                           ),
                                         ),
                                       ],
@@ -1622,26 +1754,10 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                                       icon: const Icon(Icons.format_list_numbered_rounded, color: Colors.white, size: 21),
                                       onPressed: _showEpisodesSheet,
                                     ),
-                                  PopupMenuButton<int>(
+                                  IconButton(
                                     tooltip: '播放设置',
                                     icon: const Icon(Icons.tune_rounded, color: Colors.white),
-                                    onSelected: (value) {
-                                      switch (value) {
-                                        case 0: _showSubtitleSheet(); break;
-                                        case 1: _showAudioSheet(); break;
-                                        case 2: _showSuperResSheet(); break;
-                                        case 3: _showDanmakuSheet(); break;
-                                        case 4: _openNativeHdr(); break;
-                                      }
-                                    },
-                                    itemBuilder: (_) => [
-                                      const PopupMenuItem(value: 0, child: Text('字幕与样式')),
-                                      const PopupMenuItem(value: 1, child: Text('音频轨道')),
-                                      const PopupMenuItem(value: 2, child: Text('画面增强')),
-                                      const PopupMenuItem(value: 3, child: Text('弹幕')),
-                                      if (Platform.isAndroid)
-                                        const PopupMenuItem(value: 4, child: Text('原生 HDR 播放')),
-                                    ],
+                                    onPressed: _showPlaybackSettings,
                                   ),
                                   TextButton(
                                     onPressed: _cycleSpeed,
@@ -1663,7 +1779,11 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                   ),
                 ),
               ),
-            // 画面增强右侧毛玻璃悬浮面板（参照示例图：Anime4K 5档 + SDR 转 HDR 4档）
+            if (_sliderPreview != null || _gestureMode == _GestureMode.seek)
+              Positioned(right: 24, bottom: 100, child: IgnorePointer(
+                child: _seekPreviewCard(_sliderPreview ?? _seekPreview),
+              )),
+            // 画面增强悬浮面板
             if (_showEnhancePanel)
               Positioned(
                 top: 0,

@@ -4,6 +4,7 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/bangumi_service.dart';
 import '../data/custom_source_service.dart';
@@ -14,9 +15,11 @@ import '../data/tmdb_service.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import '../widgets/bounce_tap.dart';
+import '../widgets/artwork_accent.dart';
 import '../widgets/emby_collection_shelf.dart';
 import '../widgets/liquid_glass.dart';
 import '../widgets/media_logo_title.dart';
+import '../widgets/media_motion.dart';
 import 'anime_detail_page.dart';
 import 'player_page.dart';
 
@@ -24,8 +27,9 @@ class AnimePage extends StatefulWidget {
   final AppSettings settings;
   final bool embedded;
   final bool active;
+  final bool serverOnly;
 
-  const AnimePage({super.key, required this.settings, this.embedded = false, this.active = true});
+  const AnimePage({super.key, required this.settings, this.embedded = false, this.active = true, this.serverOnly = false});
 
   @override
   State<AnimePage> createState() => _AnimePageState();
@@ -68,6 +72,15 @@ class _AnimePageState extends State<AnimePage> {
   @override
   void initState() {
     super.initState();
+    if (widget.serverOnly) {
+      final s = widget.settings;
+      if (s.hasEmbyConfig) {
+        EmbyService.pingServer(s.embyServerUrl, s.embyApiKey).then<void>((ms) {
+          if (mounted) setState(() => _pingMs = ms);
+        }).catchError((Object _) {});
+      }
+      return;
+    }
     _loadBangumi();
     _loadKazumiRules();
     if (widget.settings.hasEmbyConfig) {
@@ -448,6 +461,7 @@ class _AnimePageState extends State<AnimePage> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.serverOnly) return Scaffold(backgroundColor: _pageBg, body: _buildServersTab());
     final pages = [
       _buildHomeTab(),
       _buildFavoritesTab(),
@@ -492,7 +506,7 @@ class _AnimePageState extends State<AnimePage> {
                   ],
                 ),
               ),
-              Expanded(child: IndexedStack(index: _tab, children: pages)),
+              Expanded(child: FadingIndexedStack(index: _tab, motion: widget.settings.springMotion, children: pages)),
             ],
           ),
         ),
@@ -535,6 +549,53 @@ class _AnimePageState extends State<AnimePage> {
   }
 
   /* ================= 图 1：番剧独立首页 ================= */
+  Future<void> _playResume(EmbyMediaItem item) async {
+    final s = widget.settings;
+                      List<EmbyMediaItem> queue = const [];
+                      if (item.seriesId.isNotEmpty) {
+                        try {
+                          final episodes = await EmbyService.fetchEpisodes(
+                            serverUrl: s.embyServerUrl,
+                            apiKey: s.embyApiKey,
+                            userId: s.embyUserId,
+                            seriesId: item.seriesId,
+                          );
+                          queue = groupEpisodesBySeason(episodes).values.expand((e) => e).toList();
+                        } catch (_) {}
+                      }
+                      if (!mounted) return;
+                      final url = EmbyService.streamUrl(
+                        serverUrl: s.embyServerUrl,
+                        apiKey: s.embyApiKey,
+                        itemId: item.id,
+                      );
+                      final backdrop = item.hasBackdrop
+                          ? EmbyService.backdropImageUrl(s.embyServerUrl, item.id)
+                          : EmbyService.imageUrl(s.embyServerUrl, item.id);
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => PlayerPage(
+                            itemId: item.id,
+                            title: item.episodeCode.isNotEmpty ? '${item.episodeCode} · ${item.name}' : item.name,
+                            seriesName: item.displayTitle,
+                            episodeNumber: item.indexNumber > 0 ? item.indexNumber : null,
+                            initialPositionTicks: item.playbackPositionTicks,
+                            episodesQueue: queue,
+                            mediaSourceId: item.primarySource?.id ?? '',
+                            embySubtitleStreams: (item.primarySource?.streams ?? const <EmbyStreamInfo>[])
+                                .where((st) => st.type == 'Subtitle').toList(),
+                            streamUrl: url,
+                            backdropUrl: backdrop,
+                            fallbackLogoUrl: EmbyService.resolveLogoUrl(s.embyServerUrl, item),
+                            specBadges: item.primarySource?.specBadges ?? const [],
+                            settings: s,
+                          ),
+                        ),
+                      ).then((_) {
+                        if (widget.settings.hasEmbyConfig) _loadEmbyAll();
+                      });
+  }
+
   Widget _buildHomeTab() {
     final s = widget.settings;
     final slides = _buildHeroSlides();
@@ -545,11 +606,13 @@ class _AnimePageState extends State<AnimePage> {
         // 顶部全屏动漫海报轮播 Hero（支持来源与数量设置、自动轮播、指示器）
         SliverToBoxAdapter(
           child: SizedBox(
-            height: (MediaQuery.sizeOf(context).height * 0.52).clamp(280.0, 465.0),
+            height: (MediaQuery.sizeOf(context).height * 0.56).clamp(320.0, 500.0),
             child: Stack(
               fit: StackFit.expand,
               children: [
-                if (slides.isEmpty)
+                if (slides.isEmpty && (_bgmLoading || _embyLoading))
+                  MediaSkeleton(motion: s.springMotion, hero: true)
+                else if (slides.isEmpty)
                   Container(
                     color: const Color(0xFF141826),
                     alignment: Alignment.center,
@@ -566,7 +629,10 @@ class _AnimePageState extends State<AnimePage> {
                     onPageChanged: (idx) => setState(() => _heroIndex = idx),
                     itemBuilder: (_, i) {
                       final slide = slides[i];
-                      return GestureDetector(
+                      final resume = slide.embyItem == null ? null : _resumeItems.where(
+                        (e) => e.id == slide.embyItem!.id || e.seriesId == slide.embyItem!.id,
+                      ).firstOrNull;
+                      return ArtworkAccent(url: slide.imageUrl, builder: (context, accent) => GestureDetector(
                         onTap: () {
                           if (slide.embyItem != null) {
                             _openDetail(slide.embyItem!);
@@ -578,11 +644,11 @@ class _AnimePageState extends State<AnimePage> {
                           fit: StackFit.expand,
                           children: [
                             if (slide.imageUrl.isNotEmpty)
-                              Image.network(
+                              ArtworkZoom(key: ValueKey(slide.imageUrl), motion: s.springMotion, child: Image.network(
                                 slide.imageUrl,
                                 fit: BoxFit.cover,
                                 errorBuilder: (_, __, ___) => Container(color: const Color(0xFF141826)),
-                              )
+                              ))
                             else
                               Container(color: const Color(0xFF141826)),
                             const DecoratedBox(
@@ -600,6 +666,10 @@ class _AnimePageState extends State<AnimePage> {
                                 ),
                               ),
                             ),
+                            IgnorePointer(child: DecoratedBox(decoration: BoxDecoration(
+                              gradient: LinearGradient(begin: Alignment.bottomLeft, end: Alignment.topRight,
+                                colors: [accent.withValues(alpha: 0.22), Colors.transparent, Colors.transparent]),
+                            ))),
                             Positioned(
                               left: 20,
                               right: 20,
@@ -608,8 +678,8 @@ class _AnimePageState extends State<AnimePage> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  const Text('FEATURED  /  推荐',
-                                    style: TextStyle(color: Color(0xFFB3A6FF), fontSize: 10,
+                                  Text('FEATURED  /  推荐',
+                                    style: TextStyle(color: accent, fontSize: 10,
                                       fontWeight: FontWeight.w700, letterSpacing: 1.8)),
                                   const SizedBox(height: 8),
                                   MediaLogoTitle(
@@ -646,9 +716,9 @@ class _AnimePageState extends State<AnimePage> {
                                       Container(
                                         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
                                         decoration: BoxDecoration(
-                                          color: const Color(0xFF3B82F6).withValues(alpha: 0.34),
+                                          color: accent.withValues(alpha: 0.30),
                                           borderRadius: BorderRadius.circular(999),
-                                          border: Border.all(color: const Color(0xFF60A5FA).withValues(alpha: 0.5)),
+                                          border: Border.all(color: accent.withValues(alpha: 0.6)),
                                         ),
                                         child: Text(
                                           slide.embyItem != null ? '简介 / 详情 ›' : 'Bangumi 简介 ›',
@@ -662,17 +732,38 @@ class _AnimePageState extends State<AnimePage> {
                                     slide.overview.trim().isNotEmpty
                                         ? slide.overview.trim()
                                         : '点击查看详情与简介',
-                                    maxLines: 2,
+                                    maxLines: 1,
                                     textAlign: TextAlign.start,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.45),
                                   ),
+                                  const SizedBox(height: 8),
+                                  Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                                  if (resume != null) FilledButton.icon(
+                                    style: FilledButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.black,
+                                      minimumSize: const Size(0, 36)),
+                                    onPressed: () => _playResume(resume),
+                                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                                    label: Text('继续播放 ${resume.episodeCode}'),
+                                  ),
+                                  FilledButton.icon(
+                                    style: FilledButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.black,
+                                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                                      minimumSize: const Size(0, 36)),
+                                    onPressed: () {
+                                      if (slide.embyItem != null) { _openDetail(slide.embyItem!); }
+                                      else if (slide.bangumiItem != null) { _showHeroBangumiSheet(slide.bangumiItem!); }
+                                    },
+                                    icon: const Icon(Icons.info_outline_rounded, size: 17),
+                                    label: Text(slide.embyItem != null ? '查看详情' : '番剧简介'),
+                                  ),
+                                  ]),
                                 ],
                               ),
                             ),
                           ],
                         ),
-                      );
+                      ));
                     },
                   ),
                 // 顶部悬浮控制栏
@@ -770,6 +861,81 @@ class _AnimePageState extends State<AnimePage> {
             ),
           ),
         ),
+        // 2. 继续播放（读取 Emby 服务器 Resume）
+        if (_embyLoading && _resumeItems.isEmpty)
+          SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.fromLTRB(18, 20, 0, 0),
+            child: MediaSkeleton(motion: s.springMotion))),
+        if (_resumeItems.isNotEmpty) ...[
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(18, 22, 18, 10),
+              child: Text('继续播放', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: SizedBox(
+              height: 186,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                itemCount: _resumeItems.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                itemBuilder: (_, i) {
+                  final item = _resumeItems[i];
+                  final img = item.hasBackdrop
+                      ? EmbyService.backdropImageUrl(s.embyServerUrl, item.id)
+                      : EmbyService.imageUrl(s.embyServerUrl, item.id);
+                  final remaining = ((item.runTimeTicks - item.playbackPositionTicks) / 600000000).ceil();
+                  return GestureDetector(
+                    onTap: () => _playResume(item),
+                    child: SizedBox(
+                      width: 242,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: AspectRatio(
+                              aspectRatio: 16 / 9,
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  Image.network(img, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(color: const Color(0xFF181B2A))),
+                                  Center(child: Container(
+                                    width: 38, height: 38,
+                                    decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.58), shape: BoxShape.circle,
+                                      border: Border.all(color: Colors.white54)),
+                                    child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 24),
+                                  )),
+                                  Positioned(
+                                    left: 0,
+                                    right: 0,
+                                    bottom: 0,
+                                    child: LinearProgressIndicator(
+                                      value: item.progressFraction,
+                                      minHeight: 3,
+                                      backgroundColor: Colors.white24,
+                                      valueColor: const AlwaysStoppedAnimation(Color(0xFF6B5BFF)),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(item.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700)),
+                          Text(item.episodeCode.isNotEmpty ? '${item.episodeCode} · ${item.name}' : item.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white54, fontSize: 11.5)),
+                          if (remaining > 0 && item.runTimeTicks > 0)
+                            Text('剩余 $remaining 分钟', style: const TextStyle(color: Colors.white60, fontSize: 11)),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
         // 1. Bangumi 周历（每周单独一个集合，封面随机抽取当日新番）
         SliverToBoxAdapter(
           child: Padding(
@@ -881,111 +1047,6 @@ class _AnimePageState extends State<AnimePage> {
             ),
           ),
         ),
-        // 2. 继续播放（读取 Emby 服务器 Resume）
-        if (_resumeItems.isNotEmpty) ...[
-          const SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(18, 22, 18, 10),
-              child: Text('继续播放', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: SizedBox(
-              height: 158,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 18),
-                itemCount: _resumeItems.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 12),
-                itemBuilder: (_, i) {
-                  final item = _resumeItems[i];
-                  final img = EmbyService.imageUrl(s.embyServerUrl, item.id);
-                  return GestureDetector(
-                    onTap: () async {
-                      List<EmbyMediaItem> queue = const [];
-                      if (item.seriesId.isNotEmpty) {
-                        try {
-                          final episodes = await EmbyService.fetchEpisodes(
-                            serverUrl: s.embyServerUrl,
-                            apiKey: s.embyApiKey,
-                            userId: s.embyUserId,
-                            seriesId: item.seriesId,
-                          );
-                          queue = groupEpisodesBySeason(episodes).values.expand((e) => e).toList();
-                        } catch (_) {}
-                      }
-                      if (!mounted) return;
-                      final url = EmbyService.streamUrl(
-                        serverUrl: s.embyServerUrl,
-                        apiKey: s.embyApiKey,
-                        itemId: item.id,
-                      );
-                      final backdrop = item.hasBackdrop
-                          ? EmbyService.backdropImageUrl(s.embyServerUrl, item.id)
-                          : img;
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => PlayerPage(
-                            itemId: item.id,
-                            title: item.episodeCode.isNotEmpty ? '${item.episodeCode} · ${item.name}' : item.name,
-                            seriesName: item.displayTitle,
-                            episodeNumber: item.indexNumber > 0 ? item.indexNumber : null,
-                            initialPositionTicks: item.playbackPositionTicks,
-                            episodesQueue: queue,
-                            mediaSourceId: item.primarySource?.id ?? '',
-                            embySubtitleStreams: (item.primarySource?.streams ?? const <EmbyStreamInfo>[])
-                                .where((st) => st.type == 'Subtitle').toList(),
-                            streamUrl: url,
-                            backdropUrl: backdrop,
-                            fallbackLogoUrl: EmbyService.resolveLogoUrl(s.embyServerUrl, item),
-                            specBadges: item.primarySource?.specBadges ?? const [],
-                            settings: s,
-                          ),
-                        ),
-                      ).then((_) {
-                        if (widget.settings.hasEmbyConfig) _loadEmbyAll();
-                      });
-                    },
-                    child: SizedBox(
-                      width: 210,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(14),
-                            child: AspectRatio(
-                              aspectRatio: 16 / 9,
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  Image.network(img, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(color: const Color(0xFF181B2A))),
-                                  Positioned(
-                                    left: 0,
-                                    right: 0,
-                                    bottom: 0,
-                                    child: LinearProgressIndicator(
-                                      value: item.progressFraction,
-                                      minHeight: 3,
-                                      backgroundColor: Colors.white24,
-                                      valueColor: const AlwaysStoppedAnimation(Color(0xFF6B5BFF)),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(item.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w700)),
-                          Text(item.episodeCode.isNotEmpty ? '${item.episodeCode} · ${item.name}' : item.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white54, fontSize: 11.5)),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
-        ],
         // 3. 服务器合集横向海报书架（参考图 1：标题 + 全部 > + 竖版海报/评分/真实集数/年份）
         if (_views.isNotEmpty) ...[
           for (final v in _views)
@@ -1121,7 +1182,8 @@ class _AnimePageState extends State<AnimePage> {
         children: [
           Row(
             children: [
-              _CircleBlurBtn(icon: Icons.arrow_back_ios_new_rounded, onTap: () => Navigator.of(context).pop()),
+              if (!widget.embedded || widget.serverOnly)
+                _CircleBlurBtn(icon: Icons.arrow_back_ios_new_rounded, onTap: () => Navigator.of(context).pop()),
               const SizedBox(width: 12),
               const Text('服务器', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
               const Spacer(),
@@ -1207,7 +1269,8 @@ class _AnimePageState extends State<AnimePage> {
             children: [
               Row(
                 children: [
-                  _CircleBlurBtn(icon: Icons.arrow_back_ios_new_rounded, onTap: () => Navigator.of(context).pop()),
+                  if (!widget.embedded)
+                    _CircleBlurBtn(icon: Icons.arrow_back_ios_new_rounded, onTap: () => Navigator.of(context).pop()),
                   const SizedBox(width: 12),
                   Text('我的', style: TextStyle(color: fg, fontSize: 22, fontWeight: FontWeight.w800)),
                 ],
@@ -2528,6 +2591,34 @@ class _UnifiedSearchSheet extends StatefulWidget {
 
 class _UnifiedSearchSheetState extends State<_UnifiedSearchSheet> {
   final _ctrl = TextEditingController();
+  List<String> _history = const [];
+  int _sourceFilter = 0;
+  bool _gridResults = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _readHistory();
+  }
+
+  Future<void> _readHistory() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (mounted) setState(() => _history = prefs.getStringList('anime_search_history') ?? const []);
+  }
+
+  Future<void> _remember(String query) async {
+    if (Uri.tryParse(query)?.hasScheme ?? false) return;
+    final prefs = await SharedPreferences.getInstance();
+    final entries = [query, ...?prefs.getStringList('anime_search_history')?.where((e) => e != query)].take(12).toList();
+    await prefs.setStringList('anime_search_history', entries);
+    if (mounted) setState(() => _history = entries);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
   List<EmbyMediaItem> _embyHits = const [];
   List<BangumiAnime> _bgmHits = const [];
   String? _embyErr;
@@ -2536,7 +2627,7 @@ class _UnifiedSearchSheetState extends State<_UnifiedSearchSheet> {
 
   Future<void> _search() async {
     final q = _ctrl.text.trim();
-    if (q.isEmpty) return;
+    if (q.isEmpty || _busy) return;
 
     if (CustomSourceService.isDirectStreamUrl(q)) {
       Navigator.of(context).pop();
@@ -2558,6 +2649,9 @@ class _UnifiedSearchSheetState extends State<_UnifiedSearchSheet> {
       _embyErr = null;
       _bgmErr = null;
     });
+    FocusScope.of(context).unfocus();
+    try { await _remember(q); } catch (_) { /* Search still works without local storage. */ }
+    if (!mounted) return;
 
     List<EmbyMediaItem> embyRes = const [];
     List<BangumiAnime> bgmRes = const [];
@@ -2599,6 +2693,17 @@ class _UnifiedSearchSheetState extends State<_UnifiedSearchSheet> {
   }
 
   bool _searched = false;
+
+  void _showBangumi(BangumiAnime a) {
+    showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+      backgroundColor: const Color(0xFF141826),
+      title: Text(a.displayName, style: const TextStyle(color: Colors.white)),
+      content: SingleChildScrollView(child: Text(
+        a.summary.trim().isNotEmpty ? a.summary.trim() : 'Bangumi 暂未收录该条目简介。',
+        style: const TextStyle(color: Colors.white70, height: 1.55))),
+      actions: [TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('关闭'))],
+    ));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -2681,6 +2786,43 @@ class _UnifiedSearchSheetState extends State<_UnifiedSearchSheet> {
                     ),
                   ],
                 ),
+                if (!_searched && _history.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Row(children: [
+                        const Text('最近搜索', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w600)),
+                        const Spacer(),
+                        TextButton(onPressed: () async {
+                          final prefs = await SharedPreferences.getInstance();
+                          await prefs.remove('anime_search_history');
+                          if (mounted) setState(() => _history = const []);
+                        }, child: const Text('清除')),
+                      ]),
+                      ConstrainedBox(constraints: const BoxConstraints(maxHeight: 110), child: SingleChildScrollView(
+                        child: Wrap(spacing: 6, runSpacing: 4, children: [
+                        for (final query in _history) ActionChip(label: Text(query), onPressed: () {
+                          _ctrl.text = query;
+                          setState(() => _searched = true);
+                          _search();
+                        }),
+                      ]))),
+                    ]),
+                  ),
+                if (_searched && (_embyHits.isNotEmpty || _bgmHits.isNotEmpty))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Row(children: [
+                      Expanded(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+                        for (var i = 0; i < 3; i++) Padding(padding: const EdgeInsets.only(right: 5),
+                          child: ChoiceChip(label: Text(['全部', 'Emby', 'Bangumi'][i]), selected: _sourceFilter == i,
+                            onSelected: (_) => setState(() => _sourceFilter = i))),
+                      ]))),
+                      IconButton(tooltip: _gridResults ? '列表显示' : '海报显示',
+                        icon: Icon(_gridResults ? Icons.view_list_rounded : Icons.grid_view_rounded, color: Colors.white70),
+                        onPressed: () => setState(() => _gridResults = !_gridResults)),
+                    ]),
+                  ),
                 if (_embyErr != null || _bgmErr != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 10),
@@ -2705,17 +2847,34 @@ class _UnifiedSearchSheetState extends State<_UnifiedSearchSheet> {
                       style: const TextStyle(color: Colors.white54, fontSize: 12.5),
                     ),
                   )
+                else if ((_sourceFilter == 1 && _embyHits.isEmpty) || (_sourceFilter == 2 && _bgmHits.isEmpty))
+                  const Padding(padding: EdgeInsets.all(16), child: Text('此来源暂无匹配结果', style: TextStyle(color: Colors.white54)))
+                else if (_gridResults)
+                  Flexible(child: GridView.count(
+                    shrinkWrap: true, crossAxisCount: MediaQuery.sizeOf(context).width > 600 ? 5 : 3,
+                    mainAxisSpacing: 12, crossAxisSpacing: 10, childAspectRatio: 0.61,
+                    children: [
+                      if (_sourceFilter != 2)
+                        for (final item in _embyHits) _SearchPoster(
+                          title: item.displayTitle, source: 'Emby', image: EmbyService.imageUrl(s.embyServerUrl, item.id),
+                          onTap: () => widget.onSelectEmby(item)),
+                      if (_sourceFilter != 1)
+                        for (final item in _bgmHits) _SearchPoster(
+                          title: item.displayName, source: 'Bangumi', image: item.imageUrl,
+                          onTap: () => _showBangumi(item)),
+                    ],
+                  ))
                 else
                   Flexible(
                     child: ListView(
                       shrinkWrap: true,
                       children: [
-                        if (_embyHits.isNotEmpty)
+                        if (_sourceFilter != 2 && _embyHits.isNotEmpty)
                           const Padding(
                             padding: EdgeInsets.only(left: 4, bottom: 6),
                             child: Text('Emby 服务器在线可播', style: TextStyle(color: Color(0xFF4ADE80), fontSize: 11.5, fontWeight: FontWeight.w700)),
                           ),
-                        for (final item in _embyHits)
+                        for (final item in _sourceFilter == 2 ? const <EmbyMediaItem>[] : _embyHits)
                           ListTile(
                             contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                             leading: ClipRRect(
@@ -2741,12 +2900,12 @@ class _UnifiedSearchSheetState extends State<_UnifiedSearchSheet> {
                             trailing: const Icon(Icons.play_circle_fill_rounded, color: Color(0xFF4ADE80)),
                             onTap: () => widget.onSelectEmby(item),
                           ),
-                        if (_bgmHits.isNotEmpty)
+                        if (_sourceFilter != 1 && _bgmHits.isNotEmpty)
                           const Padding(
                             padding: EdgeInsets.only(left: 4, top: 10, bottom: 6),
                             child: Text('Bangumi 条目资料', style: TextStyle(color: Color(0xFFA394FF), fontSize: 11.5, fontWeight: FontWeight.w700)),
                           ),
-                        for (final a in _bgmHits)
+                        for (final a in _sourceFilter == 1 ? const <BangumiAnime>[] : _bgmHits)
                           ListTile(
                             contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                             leading: ClipRRect(
@@ -2795,6 +2954,36 @@ class _UnifiedSearchSheetState extends State<_UnifiedSearchSheet> {
       ),
     );
   }
+}
+
+class _SearchPoster extends StatelessWidget {
+  final String title, source, image;
+  final VoidCallback onTap;
+  const _SearchPoster({required this.title, required this.source, required this.image, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true, label: '$title · $source',
+    child: InkWell(onTap: onTap, borderRadius: BorderRadius.circular(14), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(12), child: SizedBox.expand(
+          child: Stack(fit: StackFit.expand, children: [
+            if (image.isNotEmpty) Image.network(image, fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => const ColoredBox(color: Color(0xFF252A40)))
+            else const ColoredBox(color: Color(0xFF252A40)),
+            Align(alignment: Alignment.bottomLeft, child: Container(
+              margin: const EdgeInsets.all(5), padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.72), borderRadius: BorderRadius.circular(8)),
+              child: Text(source, style: const TextStyle(color: Colors.white, fontSize: 10)))),
+          ]),
+        ))),
+        const SizedBox(height: 5),
+        Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 12)),
+      ],
+    )),
+  );
 }
 
 class _HeroSlide {

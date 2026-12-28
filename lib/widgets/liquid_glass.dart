@@ -32,6 +32,8 @@ class LiquidGlassBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final highContrast = MediaQuery.highContrastOf(context);
+    final surfaceTint = highContrast ? const Color(0xFF171B28) : tint;
     return Container(
       decoration: BoxDecoration(
         borderRadius: borderRadius,
@@ -47,6 +49,7 @@ class LiquidGlassBox extends StatelessWidget {
       child: ClipRRect(
         borderRadius: borderRadius,
         child: BackdropFilter(
+          enabled: !highContrast && blur > 0,
           filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
           child: CustomPaint(
             foregroundPainter: _GlassRimPainter(
@@ -62,8 +65,8 @@ class LiquidGlassBox extends StatelessWidget {
                   end: Alignment.bottomRight,
                   colors: [
                     Colors.white.withValues(alpha: 0.16),
-                    tint,
-                    tint.withValues(alpha: (tint.a * 0.9).clamp(0.0, 1.0)),
+                    surfaceTint,
+                    surfaceTint.withValues(alpha: highContrast ? 1 : (tint.a * 0.9).clamp(0.0, 1.0)),
                     Colors.white.withValues(alpha: 0.05),
                   ],
                   stops: const [0.0, 0.28, 0.78, 1.0],
