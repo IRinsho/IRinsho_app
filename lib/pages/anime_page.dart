@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../data/bangumi_service.dart';
 import '../data/custom_source_service.dart';
 import '../data/emby_service.dart';
+import '../data/episode_seasons.dart';
 import '../data/kazumi_rule_service.dart';
 import '../data/tmdb_service.dart';
 import '../state/app_settings.dart';
@@ -894,7 +895,20 @@ class _AnimePageState extends State<AnimePage> {
                   final item = _resumeItems[i];
                   final img = EmbyService.imageUrl(s.embyServerUrl, item.id);
                   return GestureDetector(
-                    onTap: () {
+                    onTap: () async {
+                      List<EmbyMediaItem> queue = const [];
+                      if (item.seriesId.isNotEmpty) {
+                        try {
+                          final episodes = await EmbyService.fetchEpisodes(
+                            serverUrl: s.embyServerUrl,
+                            apiKey: s.embyApiKey,
+                            userId: s.embyUserId,
+                            seriesId: item.seriesId,
+                          );
+                          queue = groupEpisodesBySeason(episodes).values.expand((e) => e).toList();
+                        } catch (_) {}
+                      }
+                      if (!mounted) return;
                       final url = EmbyService.streamUrl(
                         serverUrl: s.embyServerUrl,
                         apiKey: s.embyApiKey,
@@ -910,6 +924,11 @@ class _AnimePageState extends State<AnimePage> {
                             title: item.episodeCode.isNotEmpty ? '${item.episodeCode} · ${item.name}' : item.name,
                             seriesName: item.displayTitle,
                             episodeNumber: item.indexNumber > 0 ? item.indexNumber : null,
+                            initialPositionTicks: item.playbackPositionTicks,
+                            episodesQueue: queue,
+                            mediaSourceId: item.primarySource?.id ?? '',
+                            embySubtitleStreams: (item.primarySource?.streams ?? const <EmbyStreamInfo>[])
+                                .where((st) => st.type == 'Subtitle').toList(),
                             streamUrl: url,
                             backdropUrl: backdrop,
                             fallbackLogoUrl: EmbyService.resolveLogoUrl(s.embyServerUrl, item),

@@ -187,6 +187,7 @@ class EmbyMediaItem {
   final bool hasLogo;
   final String parentLogoItemId;
   final bool isFavorite;
+  final bool played;
   final int childCount;
   final int recursiveItemCount;
   final int playbackPositionTicks;
@@ -212,6 +213,7 @@ class EmbyMediaItem {
     this.hasLogo = false,
     this.parentLogoItemId = '',
     this.isFavorite = false,
+    this.played = false,
     this.childCount = 0,
     this.recursiveItemCount = 0,
     this.playbackPositionTicks = 0,
@@ -272,6 +274,7 @@ class EmbyMediaItem {
           ? json['ParentLogoItemId'] as String
           : (json['SeriesId'] as String? ?? ''),
       isFavorite: userData['IsFavorite'] == true,
+      played: userData['Played'] == true,
       childCount: (json['ChildCount'] as num?)?.toInt() ?? 0,
       recursiveItemCount: (json['RecursiveItemCount'] as num?)?.toInt() ?? 0,
       playbackPositionTicks: (userData['PlaybackPositionTicks'] as num?)?.toInt() ?? 0,

@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/dandanplay_service.dart';
 import '../data/emby_service.dart';
+import '../data/episode_seasons.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import '../widgets/danmaku_overlay.dart';
@@ -24,6 +25,7 @@ class PlayerPage extends StatefulWidget {
   final String streamUrl;
   final String? seriesName;
   final int? episodeNumber;
+  final int initialPositionTicks;
   final bool preferMovie;
   final String? backdropUrl;
   final String? fallbackLogoUrl;
@@ -42,6 +44,7 @@ class PlayerPage extends StatefulWidget {
     required this.settings,
     this.seriesName,
     this.episodeNumber,
+    this.initialPositionTicks = 0,
     this.preferMovie = false,
     this.backdropUrl,
     this.fallbackLogoUrl,
@@ -439,6 +442,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       if (pos.inSeconds >= 5 && (pos.inSeconds - _lastReportedSec).abs() >= 15) {
         _lastReportedSec = pos.inSeconds;
         _reportProgressToEmby(isPaused: !_playing);
+        _persistPosition(_resumeKey, pos, _duration);
       }
     });
     _tracksSub = _player.stream.tracks.listen((tracks) {
@@ -464,10 +468,10 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     });
 
     await _configureMpvProperties();
-    await _openCurrentMedia();
+    await _openCurrentMedia(serverTicks: widget.initialPositionTicks);
   }
 
-  Future<void> _openCurrentMedia() async {
+  Future<void> _openCurrentMedia({int serverTicks = 0}) async {
     try {
       setState(() {
         _error = null;
@@ -475,16 +479,20 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
         _hasFirstFrame = false;
         _autoPickedSub = false;
         _buffered = Duration.zero;
+        _position = Duration.zero;
+        _duration = Duration.zero;
         _loadStartedAt = DateTime.now();
       });
-      await _player.open(Media(_curStreamUrl), play: true);
-      await _applySubtitleProperties();
       final prefs = await SharedPreferences.getInstance();
       final savedSec = prefs.getInt(_resumeKey) ?? 0;
-      if (savedSec > 5) {
-        await Future<void>.delayed(const Duration(milliseconds: 500));
-        await _player.seek(Duration(seconds: savedSec));
-      }
+      final start = serverTicks > 0
+          ? Duration(microseconds: serverTicks ~/ 10)
+          : Duration(seconds: savedSec);
+      await _player.open(
+        Media(_curStreamUrl, start: start.inSeconds >= 5 ? start : null),
+        play: true,
+      );
+      await _applySubtitleProperties();
     } catch (e) {
       if (mounted) setState(() => _error = '播放初始化失败：$e');
     }
@@ -510,7 +518,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       _preloadedNextId = null;
       _lastReportedSec = -1;
     });
-    await _openCurrentMedia();
+    await _openCurrentMedia(serverTicks: ep.playbackPositionTicks);
     _loadDanmakuAuto();
   }
 
@@ -564,7 +572,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
 
   void _reportProgressToEmby({required bool isPaused, bool stopped = false}) {
     final s = widget.settings;
-    if (!s.hasEmbyConfig || _curItemId.startsWith('direct_')) return;
+    if (!s.hasEmbyConfig || _curItemId.startsWith('direct_') || _position <= Duration.zero) return;
     final ticks = _position.inMicroseconds * 10;
     EmbyService.reportPlaybackProgress(
       serverUrl: s.embyServerUrl,
@@ -578,13 +586,20 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
 
   Future<void> _saveProgress({bool stopped = false}) async {
     if (_position.inSeconds < 5) return;
-    final prefs = await SharedPreferences.getInstance();
-    if (_duration.inSeconds > 0 && _position.inSeconds >= _duration.inSeconds - 15) {
-      await prefs.remove(_resumeKey);
-    } else {
-      await prefs.setInt(_resumeKey, _position.inSeconds);
-    }
+    final key = _resumeKey;
+    final position = _position;
+    final duration = _duration;
     _reportProgressToEmby(isPaused: true, stopped: stopped);
+    await _persistPosition(key, position, duration);
+  }
+
+  Future<void> _persistPosition(String key, Duration position, Duration duration) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (duration.inSeconds > 0 && position.inSeconds >= duration.inSeconds - 15) {
+      await prefs.remove(key);
+    } else {
+      await prefs.setInt(key, position.inSeconds);
+    }
   }
 
   void _flashHud(IconData icon, String text, {Duration duration = const Duration(milliseconds: 850)}) {
@@ -658,37 +673,49 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
 
   void _showEpisodesSheet() {
     if (widget.episodesQueue.isEmpty) return;
+    final seasons = groupEpisodesBySeason(widget.episodesQueue);
+    final current = widget.episodesQueue.where((e) => e.id == _curItemId);
+    var selectedSeason = current.isNotEmpty ? current.first.parentIndexNumber : seasons.keys.first;
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => _GlassSheetContainer(
+      builder: (ctx) => StatefulBuilder(builder: (ctx, update) => _GlassSheetContainer(
         title: '选集',
-        child: ListView.separated(
+        child: ListView(
           shrinkWrap: true,
-          itemCount: widget.episodesQueue.length,
-          separatorBuilder: (_, __) => const Divider(height: 1, color: Colors.white12),
-          itemBuilder: (_, i) {
-            final ep = widget.episodesQueue[i];
-            final active = ep.id == _curItemId;
-            return ListTile(
+          children: [
+            DropdownButton<int>(
+              value: selectedSeason,
+              dropdownColor: const Color(0xFF202239),
+              style: const TextStyle(color: Colors.white),
+              items: [
+                for (final season in seasons.keys)
+                  DropdownMenuItem(value: season, child: Text(seasonLabel(season))),
+              ],
+              onChanged: (value) {
+                if (value != null) update(() => selectedSeason = value);
+              },
+            ),
+            for (final ep in seasons[selectedSeason]!)
+              ListTile(
               title: Text(
                 '${ep.episodeCode} · ${ep.name}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: active ? const Color(0xFFA394FF) : Colors.white,
-                  fontWeight: active ? FontWeight.w700 : FontWeight.w400,
+                  color: ep.id == _curItemId ? const Color(0xFFA394FF) : Colors.white,
+                  fontWeight: ep.id == _curItemId ? FontWeight.w700 : FontWeight.w400,
                 ),
               ),
-              trailing: active ? const Icon(Icons.equalizer_rounded, color: Color(0xFFA394FF)) : null,
+              trailing: ep.id == _curItemId ? const Icon(Icons.equalizer_rounded, color: Color(0xFFA394FF)) : null,
               onTap: () {
                 Navigator.of(ctx).pop();
-                _switchEpisode(ep);
+                if (ep.id != _curItemId) _switchEpisode(ep);
               },
-            );
-          },
+            ),
+          ],
         ),
-      ),
+      )),
     );
   }
 

@@ -217,7 +217,7 @@ jobs:
         run: flutter analyze lib --no-fatal-infos --no-fatal-warnings
 
       - name: Run regression tests
-        run: flutter test test/lumiark_test.dart
+        run: flutter test test/lumiark_test.dart test/episode_seasons_test.dart
 
       - name: Build release APK
         run: |

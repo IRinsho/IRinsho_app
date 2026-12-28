@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 
 import '../data/emby_service.dart';
+import '../data/episode_seasons.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import '../widgets/bounce_tap.dart';
@@ -26,6 +27,8 @@ class AnimeDetailPage extends StatefulWidget {
 class _AnimeDetailPageState extends State<AnimeDetailPage> {
   late EmbyMediaItem _item;
   List<EmbyMediaItem> _episodes = const [];
+  Map<int, List<EmbyMediaItem>> _seasons = const {};
+  int? _selectedSeason;
   bool _loading = true;
   bool _isFavorite = false;
   bool _expandOverview = false;
@@ -64,12 +67,18 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
       if (!mounted) return;
       final detail = results[0] as EmbyMediaItem?;
       final eps = results[1] as List<EmbyMediaItem>;
+      final seasons = groupEpisodesBySeason(eps);
+      final ordered = seasons.values.expand((e) => e).toList();
       setState(() {
         if (detail != null) {
           _item = detail;
           _isFavorite = detail.isFavorite;
         }
-        _episodes = eps;
+        _episodes = ordered;
+        _seasons = seasons;
+        if (!seasons.containsKey(_selectedSeason)) {
+          _selectedSeason = preferredEpisode(ordered)?.parentIndexNumber;
+        }
         _loading = false;
       });
     } catch (_) {
@@ -99,7 +108,9 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
       serverUrl: s.embyServerUrl,
       apiKey: s.embyApiKey,
       itemId: target.id,
-    );
+    ).then((_) {
+      if (mounted) _loadDetails();
+    });
     final epCode = target.episodeCode;
     final displayTitle = epCode.isNotEmpty ? '$epCode · ${target.name}' : target.name;
     final backdrop = _item.hasBackdrop
@@ -117,6 +128,7 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
           title: displayTitle,
           seriesName: _item.displayTitle,
           episodeNumber: target.indexNumber > 0 ? target.indexNumber : null,
+          initialPositionTicks: target.playbackPositionTicks,
           preferMovie: !_item.isSeries,
           streamUrl: url,
           backdropUrl: backdrop,
@@ -141,7 +153,8 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
         : EmbyService.imageUrl(s.embyServerUrl, _item.id);
     final poster = EmbyService.imageUrl(s.embyServerUrl, _item.id);
     final fallbackLogo = EmbyService.resolveLogoUrl(s.embyServerUrl, _item);
-    final primaryEp = _episodes.isNotEmpty ? _episodes.first : _item;
+    final primaryEp = preferredEpisode(_episodes) ?? _item;
+    final seasonEpisodes = _seasons[_selectedSeason] ?? const <EmbyMediaItem>[];
     final source = primaryEp.primarySource ?? _item.primarySource;
     final badges = source?.specBadges ?? const <String>[];
     final overviewText = _item.overview.trim();
@@ -161,7 +174,7 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
             // 图 7 顶部全屏海报 + 居中大 Logo + 状态胶囊
             SliverToBoxAdapter(
               child: SizedBox(
-                height: 430,
+                height: (MediaQuery.sizeOf(context).height * 0.48).clamp(260.0, 430.0),
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
@@ -272,7 +285,9 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                       Expanded(
                         child: BounceTap(
                           enabled: s.springMotion,
-                          onTap: () => _playEpisode(primaryEp, queue: _episodes),
+                          onTap: _item.isSeries && _episodes.isEmpty
+                              ? null
+                              : () => _playEpisode(primaryEp, queue: _episodes),
                           child: Container(
                             height: 50,
                             padding: const EdgeInsets.symmetric(horizontal: 18),
@@ -290,13 +305,13 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      const Text(
-                                        '立即播放',
-                                        style: TextStyle(color: Colors.black, fontSize: 14.5, fontWeight: FontWeight.w800),
+                                      Text(
+                                        primaryEp.playbackPositionTicks > 0 ? '继续播放' : '立即播放',
+                                        style: const TextStyle(color: Colors.black, fontSize: 14.5, fontWeight: FontWeight.w800),
                                       ),
                                       if (_episodes.isNotEmpty)
                                         Text(
-                                          '${_episodes.first.episodeCode} · ${_episodes.first.name}',
+                                          '${primaryEp.episodeCode} · ${primaryEp.name}',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(color: Colors.black54, fontSize: 10.5, fontWeight: FontWeight.w600),
@@ -378,22 +393,40 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                     Row(
                       children: [
                         const Text(
-                          '第 1 季',
+                          '剧集',
                           style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
                         ),
                         const Spacer(),
-                        Text('${_episodes.length} 集', style: const TextStyle(color: Colors.white60, fontSize: 13)),
+                        Text('${seasonEpisodes.length} 集', style: const TextStyle(color: Colors.white60, fontSize: 13)),
                       ],
+                    ),
+                    const SizedBox(height: 10),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final season in _seasons.keys)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: ChoiceChip(
+                                label: Text(seasonLabel(season)),
+                                selected: _selectedSeason == season,
+                                onSelected: (_) => setState(() => _selectedSeason = season),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 12),
                     SizedBox(
                       height: 186,
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
-                        itemCount: _episodes.length,
+                        key: ValueKey(_selectedSeason),
+                        itemCount: seasonEpisodes.length,
                         separatorBuilder: (_, __) => const SizedBox(width: 12),
                         itemBuilder: (_, i) {
-                          final ep = _episodes[i];
+                          final ep = seasonEpisodes[i];
                           final epImg = ep.hasPrimaryImage
                               ? EmbyService.imageUrl(s.embyServerUrl, ep.id)
                               : backdrop;
