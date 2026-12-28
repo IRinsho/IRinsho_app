@@ -133,7 +133,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     return Scaffold(appBar: AppBar(title: const Text('全局搜索')), body: Column(children: [
       Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: TextField(controller: controller, autofocus: true,
         onChanged: _change, decoration: InputDecoration(hintText: '作品、演员、字幕、手账或视频直链',
-          prefixIcon: const Icon(Icons.search), suffixIcon: IconButton(icon: const Icon(Icons.clear), onPressed: () { controller.clear(); _change(''); }))),
+          prefixIcon: const Icon(Icons.search), suffixIcon: IconButton(icon: const Icon(Icons.clear), onPressed: () { controller.clear(); _change(''); })))),
       SingleChildScrollView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
         for (var i = 0; i < 5; i++) Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(
           label: Text(['全部', '作品', '人物', '字幕', '手账'][i]), selected: category == i, onSelected: (_) => setState(() => category = i))),
