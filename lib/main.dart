@@ -6,9 +6,11 @@ import 'data/archive_repo.dart';
 import 'data/update_service.dart';
 import 'data/viewing_store.dart';
 import 'data/home_layout.dart';
+import 'data/navigation_layout.dart';
 import 'pages/anime_page.dart';
 import 'pages/atlas_page.dart';
 import 'pages/home_page.dart';
+import 'pages/global_search_page.dart';
 import 'pages/notes_page.dart';
 import 'pages/photos_page.dart';
 import 'pages/profile_page.dart';
@@ -25,6 +27,7 @@ void main() async {
   await settings.load();
   await ViewingStore.instance.load();
   await HomeLayout.instance.load();
+  await NavigationLayout.instance.load();
   runApp(IRinshoApp(settings: settings));
 }
 
@@ -36,7 +39,7 @@ class IRinshoApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: settings,
+      listenable: Listenable.merge([settings, NavigationLayout.instance]),
       builder: (context, _) {
         return MaterialApp(
           title: '琉璃映记',
@@ -65,7 +68,7 @@ class _ArchiveShellState extends State<ArchiveShell> {
   ArchiveData? _data;
   int _tab = 0;
   final Set<int> _visited = {0};
-  static const _dockTabs = [0, 1, 2, 3, 5];
+  List<int> get _dockTabs => NavigationLayout.instance.visible;
   bool _syncing = false;
 
   void _selectTab(int index) {
@@ -161,9 +164,11 @@ class _ArchiveShellState extends State<ArchiveShell> {
         syncing: _syncing,
         onSync: _sync,
         onJumpTab: _selectTab,
+        onSearch: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) =>
+          GlobalSearchPage(settings: widget.settings, archive: data))),
       ),
       NotesPage(data: data, settings: widget.settings),
-      AnimePage(settings: widget.settings, embedded: true, active: _tab == 2),
+      AnimePage(settings: widget.settings, embedded: true, active: _tab == 2, archive: data),
       PhotosPage(data: data, settings: widget.settings),
       AtlasPage(data: data, settings: widget.settings),
       ProfilePage(
@@ -189,14 +194,11 @@ class _ArchiveShellState extends State<ArchiveShell> {
         NavigationRail(
           extended: MediaQuery.sizeOf(context).width >= 1200,
           labelType: MediaQuery.sizeOf(context).width >= 1200 ? NavigationRailLabelType.none : NavigationRailLabelType.all,
-          selectedIndex: _dockTabs.indexOf(_tab).clamp(0, 4),
+          selectedIndex: _dockTabs.indexOf(_tab).clamp(0, _dockTabs.length - 1),
           onDestinationSelected: (i) => _selectTab(_dockTabs[i]),
-          destinations: const [
-            NavigationRailDestination(icon: Icon(Icons.home_rounded), label: Text('首页')),
-            NavigationRailDestination(icon: Icon(Icons.article_rounded), label: Text('笔记')),
-            NavigationRailDestination(icon: Icon(Icons.live_tv_rounded), label: Text('番剧')),
-            NavigationRailDestination(icon: Icon(Icons.photo_library_rounded), label: Text('相册')),
-            NavigationRailDestination(icon: Icon(Icons.person_rounded), label: Text('我的')),
+          destinations: [
+            for (final id in _dockTabs) NavigationRailDestination(icon: Icon(NavigationLayout.destinations[id]!.$1),
+              label: Text(NavigationLayout.destinations[id]!.$2)),
           ],
         ),
         const VerticalDivider(width: 1),
@@ -206,16 +208,24 @@ class _ArchiveShellState extends State<ArchiveShell> {
     return Scaffold(
       extendBody: true,
       body: content,
-      bottomNavigationBar: SafeArea(
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(gradient: LinearGradient(
+          begin: Alignment.topCenter, end: Alignment.bottomCenter,
+          colors: [p.bg.withValues(alpha: 0), p.bg.withValues(alpha: .92), p.bg],
+          stops: const [0, .32, 1],
+        )),
+        child: SafeArea(
         minimum: const EdgeInsets.fromLTRB(16, 0, 16, 14),
         child: ListenableBuilder(
           listenable: widget.settings,
           builder: (context, _) => GlassDock(
-            currentIndex: _dockTabs.contains(_tab) ? _dockTabs.indexOf(_tab) : 4,
+            currentIndex: _dockTabs.contains(_tab) ? _dockTabs.indexOf(_tab) : 0,
+            items: [for (final id in _dockTabs) NavigationLayout.destinations[id]!],
             blurSigma: widget.settings.glassBlur,
             springMotion: widget.settings.springMotion && !MediaQuery.disableAnimationsOf(context),
             onChanged: (i) => _selectTab(_dockTabs[i]),
           ),
+        ),
         ),
       ),
     );

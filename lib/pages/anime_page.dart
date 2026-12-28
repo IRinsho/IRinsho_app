@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/bangumi_service.dart';
+import '../data/archive_models.dart';
+import 'global_search_page.dart';
 import '../data/home_layout.dart';
 import 'home_layout_page.dart';
 import 'watch_calendar_page.dart';
@@ -32,8 +34,9 @@ class AnimePage extends StatefulWidget {
   final bool embedded;
   final bool active;
   final bool serverOnly;
+  final ArchiveData? archive;
 
-  const AnimePage({super.key, required this.settings, this.embedded = false, this.active = true, this.serverOnly = false});
+  const AnimePage({super.key, required this.settings, this.embedded = false, this.active = true, this.serverOnly = false, this.archive});
 
   @override
   State<AnimePage> createState() => _AnimePageState();
@@ -348,18 +351,8 @@ class _AnimePageState extends State<AnimePage> {
   }
 
   void _openUnifiedSearch() {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (_) => _UnifiedSearchSheet(
-        settings: widget.settings,
-        onSelectEmby: (item) {
-          Navigator.of(context).pop();
-          _openDetail(item);
-        },
-      ),
-    );
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) =>
+      GlobalSearchPage(settings: widget.settings, archive: widget.archive)));
   }
 
   void _showEmbyConnectDialog() {
@@ -476,37 +469,29 @@ class _AnimePageState extends State<AnimePage> {
     if (widget.embedded) {
       final p = IrPalette.of(context);
       const labels = ['推荐', '收藏', '服务器', '番剧设置'];
+      const icons = [Icons.auto_awesome_rounded, Icons.favorite_outline_rounded, Icons.dns_outlined, Icons.tune_rounded];
       return Scaffold(
         backgroundColor: _pageBg,
         body: SafeArea(
           bottom: false,
           child: Column(
             children: [
-              SizedBox(
-                height: 56,
+              Container(
+                height: 62,
+                padding: const EdgeInsets.fromLTRB(10, 4, 10, 5),
+                decoration: BoxDecoration(color: _pageBg, border: Border(bottom: BorderSide(color: p.line))),
                 child: Row(
                   children: [
                     Expanded(
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
                         child: Row(
                           children: [
                             for (var i = 0; i < labels.length; i++)
-                              Padding(
-                                padding: const EdgeInsets.only(right: 6),
-                                child: ChoiceChip(
-                                  label: Text(labels[i]),
-                                  selected: _tab == i,
-                                  onSelected: (_) => setState(() => _tab = i),
-                                  selectedColor: p.accent.withValues(alpha: 0.25),
-                                ),
-                              ),
+                              Expanded(child: _AnimeTabButton(label: labels[i], icon: icons[i], selected: _tab == i,
+                                onTap: () => setState(() => _tab = i))),
                           ],
                         ),
-                      ),
                     ),
-                    IconButton(tooltip: '搜索番剧', onPressed: _openUnifiedSearch, icon: const Icon(Icons.search_rounded)),
+                    IconButton.filledTonal(tooltip: '全局搜索', onPressed: _openUnifiedSearch, icon: const Icon(Icons.search_rounded)),
                   ],
                 ),
               ),
@@ -848,7 +833,7 @@ class _AnimePageState extends State<AnimePage> {
         // 顶部全屏动漫海报轮播 Hero（支持来源与数量设置、自动轮播、指示器）
         SliverToBoxAdapter(
           child: SizedBox(
-            height: (MediaQuery.sizeOf(context).height * [0.36, 0.45, 0.56][HomeLayout.instance.density]).clamp(230.0, 500.0),
+            height: (MediaQuery.sizeOf(context).height * [0.38, 0.49, 0.58][HomeLayout.instance.density]).clamp(300.0, 500.0),
             child: Stack(
               fit: StackFit.expand,
               children: [
@@ -886,11 +871,15 @@ class _AnimePageState extends State<AnimePage> {
                           fit: StackFit.expand,
                           children: [
                             if (slide.imageUrl.isNotEmpty)
-                              ArtworkZoom(key: ValueKey(slide.imageUrl), motion: s.springMotion, child: Image.network(
-                                slide.imageUrl,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => Container(color: const Color(0xFF141826)),
-                              ))
+                              ...[
+                                ClipRect(child: ImageFiltered(imageFilter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                                  child: Image.network(slide.imageUrl, fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => const ColoredBox(color: Color(0xFF141826))))),
+                                Positioned.fill(bottom: 78, child: _HeroParallax(controller: _heroController, index: i,
+                                  enabled: HomeLayout.instance.parallax && s.springMotion, child: ArtworkZoom(key: ValueKey(slide.imageUrl), motion: s.springMotion,
+                                  child: Image.network(slide.imageUrl, fit: BoxFit.contain,
+                                    errorBuilder: (_, __, ___) => const SizedBox.shrink())))),
+                              ]
                             else
                               Container(color: const Color(0xFF141826)),
                             const DecoratedBox(
@@ -898,11 +887,11 @@ class _AnimePageState extends State<AnimePage> {
                                 gradient: LinearGradient(
                                   begin: Alignment.topCenter,
                                   end: Alignment.bottomCenter,
-                                  stops: [0.0, 0.42, 0.82, 1.0],
+                                  stops: [0.0, 0.30, 0.62, 1.0],
                                   colors: [
-                                    Color(0x66000000),
-                                    Colors.transparent,
-                                    Color(0xD90A0C14),
+                                    Color(0x770A0C14),
+                                    Color(0x220A0C14),
+                                    Color(0xE60A0C14),
                                     Color(0xFF0A0C14),
                                   ],
                                 ),
@@ -910,7 +899,7 @@ class _AnimePageState extends State<AnimePage> {
                             ),
                             IgnorePointer(child: DecoratedBox(decoration: BoxDecoration(
                               gradient: LinearGradient(begin: Alignment.bottomLeft, end: Alignment.topRight,
-                                colors: [accent.withValues(alpha: 0.22), Colors.transparent, Colors.transparent]),
+                                colors: [accent.withValues(alpha: 0.12), Colors.transparent, Colors.transparent]),
                             ))),
                             Positioned(
                               left: 20,
@@ -921,7 +910,7 @@ class _AnimePageState extends State<AnimePage> {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Text('FEATURED  /  推荐',
-                                    style: TextStyle(color: accent, fontSize: 10,
+                                    style: const TextStyle(color: Colors.white, fontSize: 10,
                                       fontWeight: FontWeight.w700, letterSpacing: 1.8)),
                                   const SizedBox(height: 8),
                                   MediaReveal(key: ValueKey('title_' + slide.imageUrl), motion: s.springMotion, child: MediaLogoTitle(
@@ -930,7 +919,7 @@ class _AnimePageState extends State<AnimePage> {
                                     altTitle: slide.altTitle,
                                     fallbackLogoUrl: slide.fallbackLogoUrl,
                                     preferMovie: slide.preferMovie,
-                                    maxHeight: 82,
+                                    maxHeight: 60,
                                     maxWidth: 270,
                                     alignment: Alignment.centerLeft,
                                     fallbackStyle: const TextStyle(
@@ -946,7 +935,7 @@ class _AnimePageState extends State<AnimePage> {
                                     runSpacing: 6,
                                     alignment: WrapAlignment.start,
                                     children: [
-                                      for (final g in slide.genres)
+                                      for (final g in slide.genres.take(3))
                                         Container(
                                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                                           decoration: BoxDecoration(
@@ -955,18 +944,6 @@ class _AnimePageState extends State<AnimePage> {
                                           ),
                                           child: Text(g, style: const TextStyle(color: Colors.white, fontSize: 10.5)),
                                         ),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: accent.withValues(alpha: 0.30),
-                                          borderRadius: BorderRadius.circular(999),
-                                          border: Border.all(color: accent.withValues(alpha: 0.6)),
-                                        ),
-                                        child: Text(
-                                          slide.embyItem != null ? '简介 / 详情 ›' : 'Bangumi 简介 ›',
-                                          style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700),
-                                        ),
-                                      ),
                                     ],
                                   ),
                                   const SizedBox(height: 8),
@@ -990,7 +967,7 @@ class _AnimePageState extends State<AnimePage> {
                                     label: Text('继续播放 ${resume.episodeCode}'),
                                   ),
                                   FilledButton.icon(
-                                    style: FilledButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.black,
+                                    style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: const Color(0xFF151824),
                                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                                       minimumSize: const Size(0, 36)),
                                     onPressed: () {
@@ -1057,20 +1034,24 @@ class _AnimePageState extends State<AnimePage> {
                             ),
                           ),
                           const Spacer(),
-                          _CircleBlurBtn(icon: Icons.playlist_play_rounded, onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(builder: (_) => WatchPlanPage(settings: s)))),
-                          const SizedBox(width: 8),
-                          _CircleBlurBtn(
-                            icon: Icons.tune_rounded,
-                            onTap: () async { await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const HomeLayoutPage())); if (mounted) setState(() {}); },
-                          ),
-                          const SizedBox(width: 8),
-                          _CircleBlurBtn(
-                            icon: Icons.refresh_rounded,
-                            onTap: () {
-                              _loadBangumi();
-                              _loadEmbyAll();
+                          PopupMenuButton<int>(
+                            tooltip: '首页操作', icon: const Icon(Icons.more_horiz_rounded, color: Colors.white),
+                            style: IconButton.styleFrom(backgroundColor: const Color(0xB01A2030)),
+                            onSelected: (value) async {
+                              if (value == 0) {
+                                await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => WatchPlanPage(settings: s)));
+                              } else if (value == 1) {
+                                await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const HomeLayoutPage()));
+                                if (mounted) setState(() {});
+                              } else if (value == 2) {
+                                _loadBangumi(); _loadEmbyAll();
+                              }
                             },
+                            itemBuilder: (_) => const [
+                              PopupMenuItem(value: 0, child: ListTile(leading: Icon(Icons.playlist_play_rounded), title: Text('观看计划'))),
+                              PopupMenuItem(value: 1, child: ListTile(leading: Icon(Icons.tune_rounded), title: Text('首页布局'))),
+                              PopupMenuItem(value: 2, child: ListTile(leading: Icon(Icons.refresh_rounded), title: Text('刷新片库'))),
+                            ],
                           ),
                         ],
                       ),
@@ -1095,7 +1076,7 @@ class _AnimePageState extends State<AnimePage> {
                           height: 6,
                           decoration: BoxDecoration(
                             color: active
-                                ? const Color(0xFF60A5FA)
+                                ? Colors.white
                                 : Colors.white.withValues(alpha: 0.34),
                             borderRadius: BorderRadius.circular(999),
                           ),
@@ -1112,7 +1093,7 @@ class _AnimePageState extends State<AnimePage> {
           height: 24, decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
             colors: [ambient.withValues(alpha: 0.18), _pageBg])),
         )),
-        for (final section in HomeLayout.instance.order) ...sections[section]!,
+        for (final section in HomeLayout.instance.effectiveOrder(now, hasResume: _resumeItems.isNotEmpty)) ...sections[section]!,
         const SliverToBoxAdapter(child: SizedBox(height: 20)),
       ],
     ));
@@ -2295,6 +2276,48 @@ class _AnimeDockState extends State<_AnimeDock> {
         );
       },
     );
+  }
+}
+
+class _HeroParallax extends StatelessWidget {
+  final PageController controller;
+  final int index;
+  final bool enabled;
+  final Widget child;
+  const _HeroParallax({required this.controller, required this.index, required this.enabled, required this.child});
+  @override
+  Widget build(BuildContext context) {
+    if (!enabled || MediaQuery.disableAnimationsOf(context)) return child;
+    return ClipRect(child: AnimatedBuilder(animation: controller, child: child, builder: (_, child) {
+      final page = controller.hasClients && controller.position.hasContentDimensions ? controller.page ?? index.toDouble() : index.toDouble();
+      return Transform.translate(offset: Offset(((index - page) * 14).clamp(-14.0, 14.0), 0), child: child);
+    }));
+  }
+}
+
+class _AnimeTabButton extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+  const _AnimeTabButton({required this.label, required this.icon, required this.selected, required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    final p = IrPalette.of(context);
+    final duration = MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 200);
+    final color = selected ? p.accentLight : p.ink2;
+    return Semantics(selected: selected, button: true, child: InkWell(
+      borderRadius: BorderRadius.circular(16), onTap: onTap, child: AnimatedContainer(
+        duration: duration, margin: const EdgeInsets.symmetric(horizontal: 2),
+        decoration: BoxDecoration(color: selected ? p.accent.withValues(alpha: .15) : Colors.transparent,
+          borderRadius: BorderRadius.circular(16)),
+        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Icon(icon, color: color, size: 20), const SizedBox(height: 2),
+          FittedBox(fit: BoxFit.scaleDown, child: Text(label, style: TextStyle(color: color, fontSize: 11,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500))),
+        ]),
+      ),
+    ));
   }
 }
 

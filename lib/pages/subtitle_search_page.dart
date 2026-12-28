@@ -4,7 +4,8 @@ import '../data/subtitle_index.dart';
 
 class SubtitleSearchPage extends StatefulWidget {
   final String itemId;
-  const SubtitleSearchPage({super.key, required this.itemId});
+  final String title;
+  const SubtitleSearchPage({super.key, required this.itemId, this.title = ''});
   @override
   State<SubtitleSearchPage> createState() => _SubtitleSearchPageState();
 }
@@ -23,7 +24,7 @@ class _SubtitleSearchPageState extends State<SubtitleSearchPage> {
   }
   Future<void> _import() async {
     try {
-      final result = await SubtitleIndex.importFile(widget.itemId);
+      final result = await SubtitleIndex.importFile(widget.itemId, title: widget.title);
       if (result != null && mounted) setState(() => cues = result);
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('导入失败，请选择 5 MB 内的 UTF-8 SRT 或 WebVTT 文件')));

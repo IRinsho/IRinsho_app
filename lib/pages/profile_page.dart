@@ -5,6 +5,7 @@ import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import '../widgets/bounce_tap.dart';
 import 'settings_page.dart';
+import 'navigation_layout_page.dart';
 import 'viewing_space_page.dart';
 
 class ProfilePage extends StatelessWidget {
@@ -143,6 +144,12 @@ class ProfilePage extends StatelessWidget {
                     value: isDark,
                     onChanged: (v) => settings.setThemeMode(v ? ThemeMode.dark : ThemeMode.light),
                   ),
+                  Divider(height: 1, color: p.line),
+                  ListTile(leading: Icon(Icons.dashboard_customize_outlined, color: p.accentLight),
+                    title: Text('导航布局', style: TextStyle(color: p.ink)),
+                    subtitle: Text('调整入口顺序与显示', style: TextStyle(color: p.ink2)),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const NavigationLayoutPage()))),
                   Divider(height: 1, color: p.line),
                   ListTile(
                     contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),

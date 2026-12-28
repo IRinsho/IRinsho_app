@@ -43,7 +43,10 @@ class _ArtworkAccentState extends State<ArtworkAccent> {
     final url = widget.url;
     if (url.isEmpty) return;
     if (_cache.length >= 64 && !_cache.containsKey(url)) _cache.remove(_cache.keys.first);
-    final color = await _cache.putIfAbsent(url, () => _sample(url));
+    final future = _cache.putIfAbsent(url, () => _sample(url));
+    final color = await future;
+    // Network and decode failures should be retried on the next visit.
+    if (color == null && identical(_cache[url], future)) _cache.remove(url);
     if (mounted && generation == _generation && color != null) setState(() => _color = color);
   }
 
@@ -64,11 +67,14 @@ class _ArtworkAccentState extends State<ArtworkAccent> {
       info = await completer.future.timeout(const Duration(seconds: 15));
       final recorder = ui.PictureRecorder();
       final canvas = Canvas(recorder);
-      canvas.drawImageRect(info.image, Rect.fromLTWH(0, 0, info.image.width.toDouble(), info.image.height.toDouble()),
-          const Rect.fromLTWH(0, 0, 24, 24), Paint()..filterQuality = FilterQuality.low);
+      final source = Size(info.image.width.toDouble(), info.image.height.toDouble());
+      const bounds = Rect.fromLTWH(0, 0, 64, 64);
+      final fitted = applyBoxFit(BoxFit.contain, source, bounds.size);
+      canvas.drawImageRect(info.image, Alignment.center.inscribe(fitted.source, Offset.zero & source),
+        Alignment.center.inscribe(fitted.destination, bounds), Paint()..filterQuality = FilterQuality.medium);
       picture = recorder.endRecording();
-      small = await picture.toImage(24, 24);
-      final bytes = await small.toByteData(format: ui.ImageByteFormat.rawRgba);
+      small = await picture.toImage(64, 64);
+      final bytes = await small.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
       if (bytes == null) return null;
       return selectArtworkColor(bytes);
     } catch (_) {
@@ -89,23 +95,29 @@ class _ArtworkAccentState extends State<ArtworkAccent> {
 
 /// Groups nearby hues so compression noise and isolated bright pixels have less influence.
 Color? selectArtworkColor(ByteData pixels) {
-  final weights = List<double>.filled(24, 0);
-  final red = List<double>.filled(24, 0), green = List<double>.filled(24, 0), blue = List<double>.filled(24, 0);
+  const bins = 24;
+  final weights = List<double>.filled(bins, 0);
+  final red = List<double>.filled(bins, 0), green = List<double>.filled(bins, 0), blue = List<double>.filled(bins, 0);
   for (var i = 0; i + 3 < pixels.lengthInBytes; i += 4) {
     if (pixels.getUint8(i + 3) < 200) continue;
     final r = pixels.getUint8(i), g = pixels.getUint8(i + 1), b = pixels.getUint8(i + 2);
     final hsl = HSLColor.fromColor(Color.fromARGB(255, r, g, b));
-    if (hsl.saturation < 0.18 || hsl.lightness < 0.12 || hsl.lightness > 0.90) continue;
-    final bin = (hsl.hue / 15).floor() % 24;
-    final weight = hsl.saturation * (1 - (hsl.lightness - 0.52).abs());
+    if (hsl.saturation < 0.16 || hsl.lightness < 0.10 || hsl.lightness > 0.92) continue;
+    final bin = (hsl.hue / 15).floor() % bins;
+    final weight = (0.35 + 0.65 * hsl.saturation) * (1 - 1.35 * (hsl.lightness - 0.52).abs());
     weights[bin] += weight;
     red[bin] += r * weight; green[bin] += g * weight; blue[bin] += b * weight;
   }
+  double score(int i) => weights[i] + .55 * (weights[(i + bins - 1) % bins] + weights[(i + 1) % bins]);
   var best = 0;
-  for (var i = 1; i < weights.length; i++) { if (weights[i] > weights[best]) best = i; }
-  if (weights[best] == 0) return null;
-  return Color.fromARGB(255, (red[best] / weights[best]).round(),
-    (green[best] / weights[best]).round(), (blue[best] / weights[best]).round());
+  for (var i = 1; i < bins; i++) { if (score(i) > score(best)) best = i; }
+  if (score(best) == 0) return null;
+  var total = 0.0, r = 0.0, g = 0.0, b = 0.0;
+  for (final i in [(best + bins - 1) % bins, best, (best + 1) % bins]) {
+    final factor = i == best ? 1.0 : .55;
+    total += weights[i] * factor; r += red[i] * factor; g += green[i] * factor; b += blue[i] * factor;
+  }
+  return Color.fromARGB(255, (r / total).round(), (g / total).round(), (b / total).round());
 }
 
 Color readableArtworkColor(Color color, {required bool darkSurface}) {

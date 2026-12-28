@@ -11,6 +11,7 @@ class GlassDock extends StatefulWidget {
   final ValueChanged<int> onChanged;
   final double blurSigma;
   final bool springMotion;
+  final List<(IconData, String)> items;
 
   const GlassDock({
     super.key,
@@ -18,6 +19,7 @@ class GlassDock extends StatefulWidget {
     required this.onChanged,
     required this.blurSigma,
     required this.springMotion,
+    this.items = _items,
   });
 
   static const _items = [
@@ -83,9 +85,9 @@ class _GlassDockState extends State<GlassDock> with SingleTickerProviderStateMix
   double _localXToPos(double localX, double width) {
     const pad = 6.0;
     final usable = math.max(1.0, width - pad * 2);
-    final slotW = usable / GlassDock._items.length;
+    final slotW = usable / widget.items.length;
     final raw = ((localX - pad) / slotW) - 0.5;
-    return raw.clamp(0.0, (GlassDock._items.length - 1).toDouble());
+    return raw.clamp(0.0, (widget.items.length - 1).toDouble());
   }
 
   void _handlePointerDown(PointerDownEvent e, double width) {
@@ -117,7 +119,7 @@ class _GlassDockState extends State<GlassDock> with SingleTickerProviderStateMix
     _pointerDown = false;
 
     final pos = _localXToPos(localX, width);
-    final target = pos.round().clamp(0, GlassDock._items.length - 1);
+    final target = pos.round().clamp(0, widget.items.length - 1);
     final startPos = _dragging ? (_dragPos ?? _currentPos) : _currentPos;
 
     setState(() {
@@ -153,7 +155,7 @@ class _GlassDockState extends State<GlassDock> with SingleTickerProviderStateMix
   @override
   Widget build(BuildContext context) {
     final p = IrPalette.of(context);
-    final count = GlassDock._items.length;
+    final count = widget.items.length;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -226,9 +228,9 @@ class _GlassDockState extends State<GlassDock> with SingleTickerProviderStateMix
                             end: Alignment.bottomRight,
                             colors: p.isDark
                                 ? [
-                                    Colors.white.withValues(alpha: 0.15),
-                                    const Color(0xAE11111C),
-                                    p.accent.withValues(alpha: 0.14),
+                                    const Color(0xF22B2B3D),
+                                    const Color(0xF211111C),
+                                    Color.alphaBlend(p.accent.withValues(alpha: 0.12), const Color(0xF211111C)),
                                   ]
                                 : [
                                     Colors.white.withValues(alpha: 0.90),
@@ -285,7 +287,7 @@ class _GlassDockState extends State<GlassDock> with SingleTickerProviderStateMix
                               padding: const EdgeInsets.symmetric(horizontal: pad),
                               child: Row(
                                 children: List.generate(count, (i) {
-                                  final (icon, label) = GlassDock._items[i];
+                                  final (icon, label) = widget.items[i];
                                   final dist = (i - lensPos).abs();
                                   final focus = (1.0 - (dist / 1.2)).clamp(0.0, 1.0);
                                   final eased = Curves.easeOutCubic.transform(focus);
@@ -318,7 +320,7 @@ class _GlassDockState extends State<GlassDock> with SingleTickerProviderStateMix
                                                 maxLines: 1,
                                                 softWrap: false,
                                                 style: TextStyle(
-                                                  fontSize: 10.5,
+                                                  fontSize: 11.5,
                                                   height: 1.0,
                                                   fontWeight: isNearest ? FontWeight.w700 : FontWeight.w500,
                                                   color: itemColor.withValues(alpha: 0.65 + eased * 0.35),

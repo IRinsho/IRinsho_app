@@ -20,6 +20,24 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val playback = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "lumiark/playback")
+        PlaybackService.emit = { action, position -> playback.invokeMethod("action", mapOf("action" to action, "position" to position)) }
+        playback.setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "update" -> { PlaybackService.update(this, call.arguments as Map<*, *>); result.success(null) }
+                    "stop" -> { PlaybackService.stop(this); result.success(null) }
+                    "display" -> {
+                        @Suppress("DEPRECATION")
+                        val display = windowManager.defaultDisplay
+                        val supported = if (Build.VERSION.SDK_INT >= 24) display.hdrCapabilities.supportedHdrTypes.toList() else emptyList()
+                        val mode = if (Build.VERSION.SDK_INT >= 34) display.mode.supportedHdrTypes.toList() else null
+                        result.success(mapOf("supported" to supported, "mode" to mode, "api" to Build.VERSION.SDK_INT))
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (e: Exception) { result.error("playback", "System media control unavailable", null) }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "lumiark/reminders")
             .setMethodCallHandler { call, result ->
                 try {
@@ -110,6 +128,12 @@ class MainActivity : FlutterActivity() {
                     }
                 }
             }
+    }
+
+    override fun onDestroy() {
+        PlaybackService.emit = null
+        if (isFinishing) PlaybackService.stop(this)
+        super.onDestroy()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

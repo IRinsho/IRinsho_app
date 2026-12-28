@@ -4,7 +4,7 @@ from pathlib import Path
 root = Path("android")
 activity = root / "app/src/main/kotlin/xyz/irinsho/irinsho_app"
 activity.mkdir(parents=True, exist_ok=True)
-for name in ("MainActivity.kt", "NativeHdrActivity.kt", "ReminderReceiver.kt"):
+for name in ("MainActivity.kt", "NativeHdrActivity.kt", "ReminderReceiver.kt", "PlaybackService.kt"):
     (activity / name).write_text((Path("native/android") / name).read_text(encoding="utf-8"), encoding="utf-8")
 
 manifest = root / "app/src/main/AndroidManifest.xml"
@@ -12,7 +12,8 @@ text = manifest.read_text(encoding="utf-8")
 # Emby servers can use a user-configured local HTTP address.
 if "android:usesCleartextTraffic" not in text:
     text = text.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
-for permission in ("android.permission.POST_NOTIFICATIONS", "android.permission.RECEIVE_BOOT_COMPLETED"):
+for permission in ("android.permission.POST_NOTIFICATIONS", "android.permission.RECEIVE_BOOT_COMPLETED",
+                   "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"):
     if permission not in text:
         text = text.replace("<application", f'<uses-permission android:name="{permission}" />\n    <application', 1)
 if "xyz.irinsho.irinsho_app.ReminderReceiver" not in text:
@@ -23,6 +24,11 @@ if "xyz.irinsho.irinsho_app.ReminderReceiver" not in text:
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
+    </application>""")
+if "xyz.irinsho.irinsho_app.PlaybackService" not in text:
+    text = text.replace("</application>", """
+        <service android:name="xyz.irinsho.irinsho_app.PlaybackService"
+            android:exported="false" android:foregroundServiceType="mediaPlayback" />
     </application>""")
 if "xyz.irinsho.irinsho_app.NativeHdrActivity" not in text:
     text = text.replace("</application>", """

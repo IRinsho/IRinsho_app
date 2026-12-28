@@ -19,7 +19,8 @@ class ViewingSpacePage extends StatefulWidget {
   final ArchiveData archive;
   final AppSettings settings;
   final int initialTab;
-  const ViewingSpacePage({super.key, required this.archive, required this.settings, this.initialTab = 0});
+  final String? initialEntryId;
+  const ViewingSpacePage({super.key, required this.archive, required this.settings, this.initialTab = 0, this.initialEntryId});
 
   @override
   State<ViewingSpacePage> createState() => _ViewingSpacePageState();
@@ -30,6 +31,18 @@ class _ViewingSpacePageState extends State<ViewingSpacePage> {
   String? _series;
   int? _reportYear = DateTime.now().year;
   bool _backupBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialEntryId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final entry = store.entries.where((e) => e.id == widget.initialEntryId).firstOrNull;
+        if (entry != null) _details(entry);
+      });
+    }
+  }
 
   Future<void> _backup(bool restore) async {
     if (_backupBusy) return;
@@ -77,6 +90,7 @@ class _ViewingSpacePageState extends State<ViewingSpacePage> {
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => PlayerPage(
       itemId: entry.itemId, title: entry.title, seriesName: entry.series,
       streamUrl: url, initialPositionTicks: entry.positionMs * 10000, settings: s,
+      preferInitialPosition: true,
     )));
   }
 

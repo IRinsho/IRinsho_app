@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'local_documents.dart';
 
 class SubtitleCue {
@@ -41,7 +42,21 @@ class SubtitleIndex {
     final file = await _file(id);
     return await file.exists() ? parse(await file.readAsString()) : [];
   }
-  static Future<List<SubtitleCue>?> importFile(String id) async {
+  static Future<List<({String id, String title, SubtitleCue cue})>> searchAll(String query) async {
+    if (query.trim().isEmpty) return [];
+    final prefs = await SharedPreferences.getInstance();
+    final index = prefs.getStringList('subtitle_index_items') ?? const [];
+    final result = <({String id, String title, SubtitleCue cue})>[];
+    for (final id in index) {
+      final title = prefs.getString('subtitle_title_$id') ?? id;
+      for (final cue in await load(id)) {
+        if (cue.text.toLowerCase().contains(query.toLowerCase())) result.add((id: id, title: title, cue: cue));
+        if (result.length >= 100) return result;
+      }
+    }
+    return result;
+  }
+  static Future<List<SubtitleCue>?> importFile(String id, {String title = ''}) async {
     final bytes = await LocalDocuments.open('*/*');
     if (bytes == null) return null;
     if (bytes.length > 5 * 1024 * 1024) throw const FormatException('字幕文件超过 5 MB');
@@ -49,6 +64,10 @@ class SubtitleIndex {
     final cues = parse(source);
     if (cues.isEmpty) throw const FormatException('未找到 SRT 或 WebVTT 时间轴');
     await (await _file(id)).writeAsString(source, flush: true);
+    final prefs = await SharedPreferences.getInstance();
+    final ids = (prefs.getStringList('subtitle_index_items') ?? const []).toSet()..add(id);
+    await prefs.setStringList('subtitle_index_items', ids.toList());
+    await prefs.setString('subtitle_title_$id', title.isEmpty ? id : title);
     return cues;
   }
 }

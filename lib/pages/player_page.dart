@@ -15,6 +15,8 @@ import '../data/dandanplay_service.dart';
 import '../data/emby_service.dart';
 import '../data/episode_seasons.dart';
 import '../data/playback_chapters.dart';
+import '../data/playback_preferences.dart';
+import '../data/system_playback.dart';
 import '../data/viewing_store.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
@@ -31,6 +33,7 @@ class PlayerPage extends StatefulWidget {
   final String? seriesName;
   final int? episodeNumber;
   final int initialPositionTicks;
+  final bool preferInitialPosition;
   final bool preferMovie;
   final String? backdropUrl;
   final String? fallbackLogoUrl;
@@ -51,6 +54,7 @@ class PlayerPage extends StatefulWidget {
     this.seriesName,
     this.episodeNumber,
     this.initialPositionTicks = 0,
+    this.preferInitialPosition = false,
     this.preferMovie = false,
     this.backdropUrl,
     this.fallbackLogoUrl,
@@ -144,6 +148,163 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   // SDR 转 HDR 4 档（0=关闭, 1=低·500 nit, 2=中·750 nit, 3=高·1000 nit）
 
   bool _showEnhancePanel = false;
+  String _preset = 'anime';
+  Map<String, dynamic> _playPrefs = {};
+  bool _restoredTracks = false;
+  Timer? _stallTimer, _retryTimer;
+  int _retryCount = 0;
+  bool _recovering = false, _closing = false;
+  Duration _recoveryStart = Duration.zero;
+  bool get _networkStream => _curStreamUrl.startsWith('https://') || _curStreamUrl.startsWith('http://');
+  DateTime? _lastSystemUpdate;
+  final Set<String> _resolvedPositions = {};
+  String get _preferenceScope => widget.settings.embyServerUrl + '|' + (widget.seriesName?.isNotEmpty == true ? widget.seriesName! : _curItemId);
+
+  Future<void> _loadPlaybackPrefs() async {
+    _playPrefs = await PlaybackPreferences.load(_preferenceScope);
+    if (!mounted) return;
+    setState(() {
+      _preset = _playPrefs['preset'] as String? ?? 'anime';
+      _srTier = (_playPrefs['tier'] as num?)?.toInt().clamp(0, 4) ?? _srTier;
+      _rate = (_playPrefs['rate'] as num?)?.toDouble().clamp(.5, 2.0) ?? 1;
+      _fillScreen = _playPrefs['fill'] == true;
+    });
+  }
+
+  Future<void> _savePlaybackPrefs() async {
+    _playPrefs.addAll({'preset': _preset, 'tier': _srTier, 'rate': _rate, 'fill': _fillScreen});
+    await PlaybackPreferences.save(_preferenceScope, Map.of(_playPrefs));
+  }
+  Map<String, dynamic> _trackKey(String id, String? title, String? language) =>
+      {'id': id, 'title': title ?? '', 'language': language ?? ''};
+  bool _matchesTrack(Map saved, String id, String? title, String? language) {
+    final lang = (saved['language'] as String? ?? '').toLowerCase();
+    final name = (saved['title'] as String? ?? '').toLowerCase();
+    if (lang.isNotEmpty) return lang == (language ?? '').toLowerCase() &&
+      (name.isEmpty || name == (title ?? '').toLowerCase());
+    if (name.isNotEmpty) return name == (title ?? '').toLowerCase();
+    return saved['id'] == id;
+  }
+  Future<bool> _restoreTracks(List<AudioTrack> audio, List<SubtitleTrack> subs) async {
+    if (_restoredTracks || (audio.isEmpty && subs.isEmpty)) return false;
+    _restoredTracks = true;
+    final a = _playPrefs['audio'], sub = _playPrefs['subtitle'];
+    if (a is Map) {
+      final track = audio.where((t) => _matchesTrack(a, t.id, t.title, t.language)).firstOrNull;
+      if (track != null) await _player.setAudioTrack(track);
+    }
+    if (sub is Map) {
+      if (sub['id'] == 'no') { _autoPickedSub = true; await _player.setSubtitleTrack(SubtitleTrack.no()); return true; }
+      final track = subs.where((t) => _matchesTrack(sub, t.id, t.title, t.language)).firstOrNull;
+      if (track != null) { _autoPickedSub = true; await _player.setSubtitleTrack(track); return true; }
+      final external = _curEmbySubStreams.where((t) =>
+        (sub['language'] as String? ?? '').isNotEmpty && t.language == sub['language'] &&
+        ((sub['title'] as String? ?? '').isEmpty || t.displayTitle == sub['title'])).firstOrNull;
+      if (external != null && widget.settings.hasEmbyConfig) {
+        final s = widget.settings;
+        final url = EmbyService.subtitleStreamUrl(serverUrl: s.embyServerUrl, apiKey: s.embyApiKey,
+          itemId: _curItemId, mediaSourceId: _curMediaSourceId, streamIndex: external.index, codec: external.codec);
+        _autoPickedSub = true;
+        await _player.setSubtitleTrack(SubtitleTrack.uri(url, title: external.displayTitle, language: external.language));
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<void> _choosePreset() async {
+    final value = await showDialog<String>(context: context, builder: (ctx) => SimpleDialog(
+      title: const Text('画质预设'), children: [
+        for (final p in [('original', '原始画质'), ('anime', '动漫线稿'), ('film', '真人影视'), ('low', '低清修复')])
+          SimpleDialogOption(onPressed: () => Navigator.pop(ctx, p.$1), child: ListTile(
+            title: Text(p.$2), trailing: _preset == p.$1 ? const Icon(Icons.check) : null)),
+      ]));
+    if (value == null || !mounted) return;
+    setState(() { _preset = value; _srTier = switch (value) { 'anime' => 1, 'low' => 2, _ => 0 }; });
+    await _applyVideoEnhancements();
+    await _savePlaybackPrefs();
+  }
+
+  void _systemUpdate({bool force = false}) {
+    final now = DateTime.now();
+    if (!force && _lastSystemUpdate != null && now.difference(_lastSystemUpdate!).inSeconds < 3) return;
+    _lastSystemUpdate = now;
+    final i = widget.episodesQueue.indexWhere((e) => e.id == _curItemId);
+    unawaited(SystemPlayback.update({'title': _curTitle, 'playing': _playing, 'position': _position.inMilliseconds,
+      'duration': _duration.inMilliseconds, 'rate': _rate, 'next': i >= 0 && i + 1 < widget.episodesQueue.length, 'previous': i > 0}));
+  }
+  Future<void> _systemAction(String action, int position) async {
+    if (!mounted || _closing) return;
+    switch (action) {
+      case 'play': await _player.play(); break;
+      case 'pause': _cancelRecovery(); await _player.pause(); break;
+      case 'seek': await _player.seek(Duration(milliseconds: position.clamp(0, _duration.inMilliseconds))); break;
+      case 'next': await _playNextEpisode(); break;
+      case 'previous':
+        final i = widget.episodesQueue.indexWhere((e) => e.id == _curItemId);
+        if (i > 0) await _switchEpisode(widget.episodesQueue[i - 1]);
+        break;
+    }
+  }
+
+  void _cancelRecovery() {
+    _retryTimer?.cancel(); _stallTimer?.cancel();
+    if (_retryCount > 0 && mounted) setState(() => _retryCount = 0);
+  }
+  Future<void> _togglePlayback() async {
+    if (_playing || _retryCount > 0) { _cancelRecovery(); await _player.pause(); }
+    else { await _player.play(); }
+  }
+  Future<void> _manualRetry() async {
+    _retryTimer?.cancel(); _stallTimer?.cancel();
+    if (_recoveryStart == Duration.zero) _recoveryStart = _position;
+    setState(() { _error = null; _retryCount = 1; _initialLoading = false; });
+    await _recover();
+  }
+
+  void _scheduleRecovery() {
+    if (!mounted || _closing || !_networkStream || _recovering || _retryTimer?.isActive == true) return;
+    _stallTimer?.cancel();
+    if (_retryCount >= 4) {
+      setState(() { _error = '网络连接中断，请检查网络后重试。'; _initialLoading = false; });
+      return;
+    }
+    if (_retryCount == 0) _recoveryStart = _position;
+    final delay = [1, 2, 4, 8][_retryCount++];
+    setState(() {});
+    _retryTimer = Timer(Duration(seconds: delay), () => _recover());
+  }
+  Future<void> _recover() async {
+    if (!mounted || _closing) return;
+    _recovering = true;
+    try {
+      await _player.open(Media(_curStreamUrl, start: _recoveryStart), play: true);
+      await _applySubtitleProperties();
+    } catch (_) {
+      _recovering = false;
+      _scheduleRecovery();
+      return;
+    }
+    _recovering = false;
+    _stallTimer?.cancel();
+    _stallTimer = Timer(const Duration(seconds: 15), () {
+      if (mounted && _retryCount > 0) _scheduleRecovery();
+    });
+  }
+  Future<int> _resolveStart(int serverTicks, int localSeconds) async {
+    if (widget.preferInitialPosition && _curItemId == widget.itemId) return serverTicks ~/ 10000000;
+    final server = serverTicks ~/ 10000000;
+    if (server < 5) return localSeconds;
+    if (localSeconds < 5 || (server - localSeconds).abs() < 30 || _resolvedPositions.contains(_curItemId)) return server;
+    _resolvedPositions.add(_curItemId);
+    if (!mounted) return server;
+    return await showDialog<int>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('选择继续位置'), content: const Text('本机与 Emby 记录的播放位置不同。'),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx, localSeconds),
+        child: Text('本机 ' + _fmt(Duration(seconds: localSeconds)))),
+        FilledButton(onPressed: () => Navigator.pop(ctx, server), child: Text('Emby ' + _fmt(Duration(seconds: server))))],
+    )) ?? server;
+  }
   int _sidePanel = 0;
   int? _sideSeason;
 
@@ -395,12 +556,13 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     if (_srTier > 0) {
       shaders.add(await _sharpShader(_srTier));
     }
-    await _setMpv('scale', _srTier >= 3 ? 'ewa_lanczossharp' : 'spline36');
+    await _setMpv('scale', _preset == 'original' ? 'bilinear' : _srTier >= 3 ? 'ewa_lanczossharp' : 'spline36');
     await _setMpv('dscale', 'mitchell');
     await _setMpv('cscale', 'spline36');
     await _setMpv('scale-antiring', '0.7');
     await _setMpv('sharpen', '0');
-    await _setMpv('deband', 'no');
+    await _setMpv('deband', _preset == 'low' || _preset == 'film' ? 'yes' : 'no');
+    await _setMpv('deband-iterations', _preset == 'low' ? '2' : '1');
     await _setMpv('target-peak', 'auto');
     await _setMpv('hdr-compute-peak', 'auto');
     await _setMpv('brightness', '0');
@@ -471,12 +633,16 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   }
 
   Future<void> _initPlayback() async {
+    SystemPlayback.listen(_systemAction);
+    await _loadPlaybackPrefs();
+    if (!mounted) return;
     _player.stream.playing.listen((v) {
       if (mounted) {
         if (!v) _flushWatch();
         setState(() => _playing = v);
         if (v) _beginWatch();
         _reportProgressToEmby(isPaused: !v);
+        _systemUpdate(force: true);
       }
     });
     _player.stream.buffering.listen((v) {
@@ -485,6 +651,10 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       setState(() => _buffering = v);
       if (!v) _beginWatch();
       if (!v && _hasFirstFrame) _finishInitialLoading();
+      _stallTimer?.cancel();
+      if (v && _hasFirstFrame && _playing && _networkStream) {
+        _stallTimer = Timer(const Duration(seconds: 12), () => _scheduleRecovery());
+      }
     });
     _player.stream.duration.listen((d) {
       if (mounted) setState(() => _duration = d);
@@ -508,6 +678,10 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
           lower.contains('eof') ||
           lower.contains('timeout') ||
           lower.contains('sub');
+      if (_hasFirstFrame && _networkStream && (isTransient || lower.contains('http') || lower.contains('network'))) {
+        _scheduleRecovery();
+        return;
+      }
       if (isTransient || _hasFirstFrame) {
         return;
       }
@@ -515,6 +689,10 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     });
     _completedSub = _player.stream.completed.listen((completed) async {
       if (!completed || !mounted || _cancelNext || _advancing || _nextEpisode == null) return;
+      if (_duration > Duration.zero && _position < _duration - const Duration(seconds: 8)) {
+        if (_networkStream) _scheduleRecovery();
+        return;
+      }
       _advancing = true;
       try { await _playNextEpisode(); } finally { _advancing = false; }
     });
@@ -524,6 +702,11 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
         _error = null;
       }
       setState(() => _position = pos);
+      _systemUpdate();
+      if (_retryCount > 0 && !_recovering && pos > _recoveryStart + const Duration(seconds: 5)) {
+        _retryCount = 0;
+        _retryTimer?.cancel();
+      }
       if (!_hasFirstFrame && pos > Duration.zero) {
         _hasFirstFrame = true;
         _beginWatch();
@@ -536,13 +719,14 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
         _persistPosition(_resumeKey, pos, _duration);
       }
     });
-    _tracksSub = _player.stream.tracks.listen((tracks) {
+    _tracksSub = _player.stream.tracks.listen((tracks) async {
       if (!mounted) return;
       setState(() {
         _audioTracks = tracks.audio;
         _subtitleTracks = tracks.subtitle;
       });
-      if (!_autoPickedSub && (_activeSubtitle == null || _activeSubtitle!.id == 'no')) {
+      final restored = await _restoreTracks(tracks.audio, tracks.subtitle);
+      if (!restored && !_autoPickedSub && (_activeSubtitle == null || _activeSubtitle!.id == 'no')) {
         final preferred = _pickPreferredSubtitle(tracks.subtitle);
         if (preferred != null) {
           _autoPickedSub = true;
@@ -559,6 +743,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     });
 
     await _configureMpvProperties();
+    await _player.setRate(_rate);
     await _openCurrentMedia(serverTicks: widget.initialPositionTicks);
   }
 
@@ -580,9 +765,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       unawaited(_loadChapters());
       final prefs = await SharedPreferences.getInstance();
       final savedSec = prefs.getInt(_resumeKey) ?? 0;
-      final start = serverTicks > 0
-          ? Duration(microseconds: serverTicks ~/ 10)
-          : Duration(seconds: savedSec);
+      final seconds = await _resolveStart(serverTicks, savedSec);
+      final start = Duration(seconds: seconds);
       await _player.open(
         Media(_curStreamUrl, start: start.inSeconds >= 5 ? start : null),
         play: true,
@@ -594,6 +778,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   }
 
   Future<void> _switchEpisode(EmbyMediaItem ep) async {
+    _retryTimer?.cancel(); _stallTimer?.cancel(); _retryCount = 0; _restoredTracks = false;
     _flushWatch();
     await _saveProgress(stopped: true);
     final url = EmbyService.streamUrl(
@@ -694,8 +879,10 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     final prefs = await SharedPreferences.getInstance();
     if (duration.inSeconds > 0 && position.inSeconds >= duration.inSeconds - 15) {
       await prefs.remove(key);
+      await prefs.remove(key + '_updated');
     } else {
       await prefs.setInt(key, position.inSeconds);
+      await prefs.setInt(key + '_updated', DateTime.now().millisecondsSinceEpoch);
     }
   }
 
@@ -836,6 +1023,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
               (Icons.bookmark_outline_rounded, '镜头书签'), (Icons.edit_note_rounded, '观影手账'),
               (Icons.compare_rounded, '同帧画质对比'), (Icons.monitor_heart_outlined, '播放诊断'),
               (Icons.manage_search_rounded, '字幕片段搜索'),
+              (Icons.tune_rounded, '画质预设'), (Icons.hdr_on_rounded, 'HDR 输出检测'),
               if (Platform.isAndroid) (Icons.hdr_on_rounded, '原生 HDR 播放'),
             ]) ListTile(leading: Icon(item.$1, color: Colors.white70),
               title: Text(item.$2, style: const TextStyle(color: Colors.white)),
@@ -843,7 +1031,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
               onTap: () => Navigator.of(ctx).pop(
                 item.$2 == '字幕与样式' ? 0 : item.$2 == '音频轨道' ? 1 :
                 item.$2 == '画面锐化' ? 2 : item.$2 == '弹幕' ? 3 : item.$2 == '镜头书签' ? 5 :
-                item.$2 == '观影手账' ? 6 : item.$2 == '同帧画质对比' ? 7 : item.$2 == '播放诊断' ? 8 : item.$2 == '字幕片段搜索' ? 9 : 4)),
+                item.$2 == '观影手账' ? 6 : item.$2 == '同帧画质对比' ? 7 : item.$2 == '播放诊断' ? 8 :
+                item.$2 == '字幕片段搜索' ? 9 : item.$2 == '画质预设' ? 10 : item.$2 == 'HDR 输出检测' ? 11 : 4)),
           ])),
         ),
       )));
@@ -860,9 +1049,11 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       case 8: await _showDiagnostics(); break;
       case 9:
         final time = await Navigator.of(context).push<Duration>(MaterialPageRoute<Duration>(
-          builder: (_) => SubtitleSearchPage(itemId: _curItemId)));
+          builder: (_) => SubtitleSearchPage(itemId: _curItemId, title: _curTitle)));
         if (time != null && mounted) await _player.seek(time);
         break;
+      case 10: await _choosePreset(); break;
+      case 11: await _showHdrDiagnostics(); break;
     }
   }
 
@@ -886,12 +1077,41 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     ));
   }
 
+  Future<void> _showHdrDiagnostics() async {
+    final display = await SystemPlayback.display();
+    final platform = _player.platform;
+    final values = <String, String>{};
+    if (platform is NativePlayer) {
+      for (final key in ['video-codec', 'hwdec-current', 'video-params/gamma', 'video-params/primaries',
+        'video-out-params/gamma', 'current-vo']) {
+        try { values[key] = await platform.getProperty(key).timeout(const Duration(seconds: 2)); } catch (_) {}
+      }
+    }
+    String hdrTypes(dynamic raw) {
+      if (raw is! List) return '未知';
+      final names = {1: 'Dolby Vision', 2: 'HDR10', 3: 'HLG', 4: 'HDR10+'};
+      return raw.isEmpty ? '未报告 HDR 支持' : raw.map((v) => names[v] ?? v.toString()).join(' / ');
+    }
+    if (!mounted) return;
+    await showDialog<void>(context: context, builder: (ctx) => AlertDialog(title: const Text('HDR 输出检测'),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('片源标记：' + (_curSpecBadges.isEmpty ? '未知' : _curSpecBadges.join(' / '))),
+        Text('显示设备：' + hdrTypes(display['supported'])),
+        Text('当前显示模式：' + hdrTypes(display['mode'])),
+        for (final e in values.entries) Text(e.key + '：' + e.value),
+        const SizedBox(height: 12), const Text('播放器参数和设备能力无法确认屏幕实际发光模式。可使用原生 HDR 播放并查看设备提示。'),
+      ])), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关闭')),
+        if (Platform.isAndroid) FilledButton(onPressed: () { Navigator.pop(ctx); _openNativeHdr(); }, child: const Text('原生播放'))],
+    ));
+  }
+
   Future<void> _cycleSpeed() async {
     const speeds = [0.75, 1.0, 1.25, 1.5, 2.0];
     final idx = speeds.indexOf(_rate);
     final next = speeds[(idx + 1) % speeds.length];
     await _player.setRate(next);
     if (mounted) setState(() => _rate = next);
+    await _savePlaybackPrefs();
   }
 
   Future<void> _takeScreenshot() async {
@@ -1004,6 +1224,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
               trailing: selected ? const Icon(Icons.check_rounded, color: Color(0xFFA394FF)) : null,
               onTap: () async {
                 await _player.setAudioTrack(t);
+                _playPrefs['audio'] = _trackKey(t.id, t.title, t.language);
+                await _savePlaybackPrefs();
                 if (ctx.mounted) Navigator.of(ctx).pop();
               },
             );
@@ -1069,6 +1291,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                             onTap: () async {
                               _autoPickedSub = true;
                               await _player.setSubtitleTrack(t);
+                              _playPrefs['subtitle'] = _trackKey(t.id, t.title, t.language);
+                              await _savePlaybackPrefs();
                               await _applySubtitleProperties();
                               if (ctx.mounted) Navigator.of(ctx).pop();
                             },
@@ -1115,6 +1339,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                                 language: st.language,
                               ),
                             );
+                            _playPrefs['subtitle'] = _trackKey('', st.displayTitle, st.language);
+                            await _savePlaybackPrefs();
                             await _applySubtitleProperties();
                             if (ctx.mounted) Navigator.of(ctx).pop();
                           },
@@ -1369,6 +1595,9 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
 
   @override
   void dispose() {
+    _closing = true;
+    _stallTimer?.cancel(); _retryTimer?.cancel();
+    unawaited(SystemPlayback.stop());
     _flushWatch();
     _watchTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
@@ -1409,7 +1638,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
           } else if (x > screenW * 0.67) {
             _seekBy(10);
           } else {
-            _player.playOrPause();
+            _togglePlayback();
             HapticFeedback.lightImpact();
             _flashHud(
               _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
@@ -1697,13 +1926,19 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
               Center(
                 child: Padding(
                   padding: const EdgeInsets.all(24),
-                  child: Text(
-                    _error!,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.white70, fontSize: 14),
-                  ),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, fontSize: 14)),
+                    if (_networkStream) TextButton(onPressed: _manualRetry, child: const Text('重新连接')),
+                  ]),
                 ),
               ),
+            if (_retryCount > 0 && _error == null)
+              Positioned(top: 12, left: 0, right: 0, child: Center(child: Material(
+                color: const Color(0xDD171C2B), borderRadius: BorderRadius.circular(16),
+                child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  child: Text('网络恢复中 · 第 ' + _retryCount.toString() + ' 次尝试',
+                    style: const TextStyle(color: Colors.white, fontSize: 12))),
+              ))),
             if (!_showControls && !_locked && _playing && !_cancelNext && _nextEpisode != null &&
                 _duration > Duration.zero && _duration - _position <= const Duration(seconds: 10) && _position < _duration)
               Positioned(right: 20, bottom: 20, child: SafeArea(child: LiquidGlassBox(
@@ -1789,7 +2024,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                                   color: Colors.white,
                                   size: 21,
                                 ),
-                                onPressed: () => setState(() => _fillScreen = !_fillScreen),
+                                onPressed: () { setState(() => _fillScreen = !_fillScreen); _savePlaybackPrefs(); },
                               ),
                           ],
                         ),
@@ -1925,7 +2160,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                                 children: [
                                   IconButton(
                                     icon: Icon(_playing ? Icons.pause_rounded : Icons.play_arrow_rounded, color: Colors.white, size: 28),
-                                    onPressed: () => _player.playOrPause(),
+                                    onPressed: _togglePlayback,
                                   ),
                                   if (widget.episodesQueue.isNotEmpty)
                                     IconButton(
@@ -2029,9 +2264,10 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                                       ],
                                       selectedValue: _srTier,
                                       onSelected: (v) async {
-                                        setState(() => _srTier = v);
+                                        setState(() { _srTier = v; _preset = 'custom'; });
                                         await widget.settings.setAnimeSrTier(v);
                                         await _applyVideoEnhancements();
+                                        await _savePlaybackPrefs();
                                       },
                                     ),
                                     if (_srTier > 0)

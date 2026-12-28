@@ -18,6 +18,7 @@ class HomePage extends StatelessWidget {
   final bool syncing;
   final Future<void> Function() onSync;
   final ValueChanged<int> onJumpTab;
+  final VoidCallback? onSearch;
 
   const HomePage({
     super.key,
@@ -26,6 +27,7 @@ class HomePage extends StatelessWidget {
     required this.syncing,
     required this.onSync,
     required this.onJumpTab,
+    this.onSearch,
   });
 
   List<({String title, String date, String image, VoidCallback open})> _memories(BuildContext context) {
@@ -85,6 +87,7 @@ class HomePage extends StatelessWidget {
                   ),
                 ),
                 const Spacer(),
+                if (onSearch != null) IconButton(tooltip: '全局搜索', onPressed: onSearch, icon: const Icon(Icons.search_rounded)),
                 BounceTap(
                   enabled: settings.springMotion,
                   onTap: () => settings.setThemeMode(p.isDark ? ThemeMode.light : ThemeMode.dark),

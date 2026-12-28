@@ -300,6 +300,26 @@ class EmbyMediaItem {
 }
 
 class EmbyService {
+  static Future<List<EmbyPerson>> searchPeople({required String serverUrl, required String apiKey,
+    required String userId, required String query}) async {
+    final uri = Uri.parse('${normalizeServer(serverUrl)}/Persons').replace(queryParameters: {
+      'SearchTerm': query, 'Limit': '30', if (userId.isNotEmpty) 'UserId': userId,
+    });
+    final res = await http.get(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 12));
+    if (res.statusCode != 200) throw Exception('人物搜索失败');
+    final data = jsonDecode(utf8.decode(res.bodyBytes)) as Map;
+    return [for (final p in (data['Items'] as List? ?? []).whereType<Map>()) EmbyPerson.fromJson(p.cast<String, dynamic>())];
+  }
+
+  static Future<List<EmbyMediaItem>> personCredits({required String serverUrl, required String apiKey,
+    required String userId, required String personId}) async {
+    final uri = Uri.parse('${normalizeServer(serverUrl)}/Persons/${Uri.encodeComponent(personId)}/Credits')
+      .replace(queryParameters: {if (userId.isNotEmpty) 'UserId': userId, 'Fields': 'Overview,Genres,MediaSources'});
+    final res = await http.get(uri, headers: _headers(apiKey)).timeout(const Duration(seconds: 12));
+    if (res.statusCode != 200) throw Exception('获取作品失败');
+    final data = jsonDecode(utf8.decode(res.bodyBytes)) as Map;
+    return [for (final p in (data['Items'] as List? ?? []).whereType<Map>()) EmbyMediaItem.fromJson(p.cast<String, dynamic>())];
+  }
   static const _animeKeywords = [
     '动漫',
     '动画',

@@ -301,9 +301,11 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                 ),
               ),
             ),
-            SliverAppBar(
+            SliverLayoutBuilder(builder: (context, constraints) => SliverAppBar(
               pinned: true, backgroundColor: const Color(0xFF11182D), foregroundColor: Colors.white,
-              title: Text(_item.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+              title: Opacity(opacity: MediaQuery.disableAnimationsOf(context) ? 1 :
+                (constraints.scrollOffset / 42).clamp(0.0, 1.0),
+                child: Text(_item.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis)),
               actions: [IconButton(tooltip: _isFavorite ? '取消收藏' : '收藏', onPressed: _toggleFavorite,
                 icon: AnimatedSwitcher(duration: widget.settings.springMotion && !MediaQuery.disableAnimationsOf(context)
                   ? const Duration(milliseconds: 260) : Duration.zero,
@@ -311,7 +313,7 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                     key: ValueKey(_isFavorite), color: _isFavorite ? const Color(0xFFFF6599) : Colors.white,
                     shadows: _isFavorite && widget.settings.springMotion && !MediaQuery.disableAnimationsOf(context)
                       ? const [Shadow(color: Color(0xFFFF6599), blurRadius: 14)] : const [])))],
-            ),
+            )),
             SliverPadding(
               padding: EdgeInsets.fromLTRB(
                 ((MediaQuery.sizeOf(context).width - 900) / 2).clamp(18.0, double.infinity),
