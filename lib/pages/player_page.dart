@@ -689,7 +689,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                 item.$2 == '画面锐化' ? 2 : item.$2 == '弹幕' ? 3 : 4)),
           ])),
         ),
-      ))));
+      )));
     if (!mounted) return;
     switch (choice) {
       case 0: _showSubtitleSheet(); break;
