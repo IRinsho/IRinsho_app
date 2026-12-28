@@ -4,7 +4,7 @@ from pathlib import Path
 root = Path("android")
 activity = root / "app/src/main/kotlin/xyz/irinsho/irinsho_app"
 activity.mkdir(parents=True, exist_ok=True)
-for name in ("MainActivity.kt", "NativeHdrActivity.kt"):
+for name in ("MainActivity.kt", "NativeHdrActivity.kt", "ReminderReceiver.kt"):
     (activity / name).write_text((Path("native/android") / name).read_text(encoding="utf-8"), encoding="utf-8")
 
 manifest = root / "app/src/main/AndroidManifest.xml"
@@ -12,6 +12,18 @@ text = manifest.read_text(encoding="utf-8")
 # Emby servers can use a user-configured local HTTP address.
 if "android:usesCleartextTraffic" not in text:
     text = text.replace("<application", '<application android:usesCleartextTraffic="true"', 1)
+for permission in ("android.permission.POST_NOTIFICATIONS", "android.permission.RECEIVE_BOOT_COMPLETED"):
+    if permission not in text:
+        text = text.replace("<application", f'<uses-permission android:name="{permission}" />\n    <application', 1)
+if "xyz.irinsho.irinsho_app.ReminderReceiver" not in text:
+    text = text.replace("</application>", """
+        <receiver android:name="xyz.irinsho.irinsho_app.ReminderReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+    </application>""")
 if "xyz.irinsho.irinsho_app.NativeHdrActivity" not in text:
     text = text.replace("</application>", """
         <activity

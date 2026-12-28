@@ -7,6 +7,10 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/bangumi_service.dart';
+import '../data/home_layout.dart';
+import 'home_layout_page.dart';
+import 'watch_calendar_page.dart';
+import 'watch_plan_page.dart';
 import '../data/custom_source_service.dart';
 import '../data/emby_service.dart';
 import '../data/episode_seasons.dart';
@@ -605,271 +609,8 @@ class _AnimePageState extends State<AnimePage> {
     final candidates = <String, EmbyMediaItem>{for (final item in [..._embyItems, ..._favorites]) item.id: item};
     final daily = candidates.values.toList()..shuffle(math.Random(now.year * 1000 + now.difference(DateTime(now.year)).inDays));
 
-    return ArtworkAccent(url: slides.isEmpty ? '' : slides[safeIndex].imageUrl, builder: (context, ambient) => CustomScrollView(
-      slivers: [
-        // 顶部全屏动漫海报轮播 Hero（支持来源与数量设置、自动轮播、指示器）
-        SliverToBoxAdapter(
-          child: SizedBox(
-            height: (MediaQuery.sizeOf(context).height * 0.56).clamp(320.0, 500.0),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (slides.isEmpty && (_bgmLoading || _embyLoading))
-                  MediaSkeleton(motion: s.springMotion, hero: true)
-                else if (slides.isEmpty)
-                  Container(
-                    color: const Color(0xFF141826),
-                    alignment: Alignment.center,
-                    child: const Text(
-                      '暂无可轮播海报\n请在「我的 → 首页轮播设置」调整来源或连接 Emby',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.white54, fontSize: 13.5, height: 1.5),
-                    ),
-                  )
-                else
-                  PageView.builder(
-                    controller: _heroController,
-                    itemCount: slides.length,
-                    onPageChanged: (idx) => setState(() => _heroIndex = idx),
-                    itemBuilder: (_, i) {
-                      final slide = slides[i];
-                      final resume = slide.embyItem == null ? null : _resumeItems.where(
-                        (e) => e.id == slide.embyItem!.id || e.seriesId == slide.embyItem!.id,
-                      ).firstOrNull;
-                      return ArtworkAccent(url: slide.imageUrl, onDarkSurface: true, builder: (context, accent) => GestureDetector(
-                        onTap: () {
-                          if (slide.embyItem != null) {
-                            _openDetail(slide.embyItem!);
-                          } else if (slide.bangumiItem != null) {
-                            _showHeroBangumiSheet(slide.bangumiItem!);
-                          }
-                        },
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            if (slide.imageUrl.isNotEmpty)
-                              ArtworkZoom(key: ValueKey(slide.imageUrl), motion: s.springMotion, child: Image.network(
-                                slide.imageUrl,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => Container(color: const Color(0xFF141826)),
-                              ))
-                            else
-                              Container(color: const Color(0xFF141826)),
-                            const DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  stops: [0.0, 0.42, 0.82, 1.0],
-                                  colors: [
-                                    Color(0x66000000),
-                                    Colors.transparent,
-                                    Color(0xD90A0C14),
-                                    Color(0xFF0A0C14),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            IgnorePointer(child: DecoratedBox(decoration: BoxDecoration(
-                              gradient: LinearGradient(begin: Alignment.bottomLeft, end: Alignment.topRight,
-                                colors: [accent.withValues(alpha: 0.22), Colors.transparent, Colors.transparent]),
-                            ))),
-                            Positioned(
-                              left: 20,
-                              right: 20,
-                              bottom: 26,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text('FEATURED  /  推荐',
-                                    style: TextStyle(color: accent, fontSize: 10,
-                                      fontWeight: FontWeight.w700, letterSpacing: 1.8)),
-                                  const SizedBox(height: 8),
-                                  MediaLogoTitle(
-                                    tmdbApiKey: s.tmdbApiKey,
-                                    title: slide.title,
-                                    altTitle: slide.altTitle,
-                                    fallbackLogoUrl: slide.fallbackLogoUrl,
-                                    preferMovie: slide.preferMovie,
-                                    maxHeight: 82,
-                                    maxWidth: 270,
-                                    alignment: Alignment.centerLeft,
-                                    fallbackStyle: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 27,
-                                      fontWeight: FontWeight.w800,
-                                      shadows: [Shadow(color: Colors.black87, blurRadius: 12)],
-                                    ),
-                                  ),
-                                  const SizedBox(height: 10),
-                                  Wrap(
-                                    spacing: 6,
-                                    runSpacing: 6,
-                                    alignment: WrapAlignment.start,
-                                    children: [
-                                      for (final g in slide.genres)
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: Colors.white.withValues(alpha: 0.16),
-                                            borderRadius: BorderRadius.circular(999),
-                                          ),
-                                          child: Text(g, style: const TextStyle(color: Colors.white, fontSize: 10.5)),
-                                        ),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: accent.withValues(alpha: 0.30),
-                                          borderRadius: BorderRadius.circular(999),
-                                          border: Border.all(color: accent.withValues(alpha: 0.6)),
-                                        ),
-                                        child: Text(
-                                          slide.embyItem != null ? '简介 / 详情 ›' : 'Bangumi 简介 ›',
-                                          style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    slide.overview.trim().isNotEmpty
-                                        ? slide.overview.trim()
-                                        : '点击查看详情与简介',
-                                    maxLines: 1,
-                                    textAlign: TextAlign.start,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.45),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                                  if (resume != null) FilledButton.icon(
-                                    style: FilledButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.black,
-                                      minimumSize: const Size(0, 36)),
-                                    onPressed: () => _playResume(resume),
-                                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                                    label: Text('继续播放 ${resume.episodeCode}'),
-                                  ),
-                                  FilledButton.icon(
-                                    style: FilledButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.black,
-                                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                                      minimumSize: const Size(0, 36)),
-                                    onPressed: () {
-                                      if (slide.embyItem != null) { _openDetail(slide.embyItem!); }
-                                      else if (slide.bangumiItem != null) { _showHeroBangumiSheet(slide.bangumiItem!); }
-                                    },
-                                    icon: const Icon(Icons.info_outline_rounded, size: 17),
-                                    label: Text(slide.embyItem != null ? '查看详情' : '番剧简介'),
-                                  ),
-                                  ]),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ));
-                    },
-                  ),
-                // 顶部悬浮控制栏
-                SafeArea(
-                  child: Align(
-                    alignment: Alignment.topCenter,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                      child: Row(
-                        children: [
-                          if (!widget.embedded) ...[
-                            _CircleBlurBtn(
-                              icon: Icons.arrow_back_ios_new_rounded,
-                              onTap: () => Navigator.of(context).pop(),
-                            ),
-                            const SizedBox(width: 10),
-                          ],
-                          GestureDetector(
-                            onTap: () => setState(() => _tab = 2),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(999),
-                              child: BackdropFilter(
-                                filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withValues(alpha: 0.36),
-                                    borderRadius: BorderRadius.circular(999),
-                                    border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.dns_rounded,
-                                        size: 14,
-                                        color: s.hasEmbyConfig ? const Color(0xFF4ADE80) : Colors.white54,
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        s.hasEmbyConfig ? 'Emby' : '未连接',
-                                        style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const Spacer(),
-                          _CircleBlurBtn(
-                            icon: Icons.tune_rounded,
-                            onTap: _openCarouselSettingsSheet,
-                          ),
-                          const SizedBox(width: 8),
-                          _CircleBlurBtn(
-                            icon: Icons.refresh_rounded,
-                            onTap: () {
-                              _loadBangumi();
-                              _loadEmbyAll();
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                // 底部胶囊圆点指示器
-                if (slides.length > 1)
-                  Positioned(
-                    bottom: 6,
-                    left: 0,
-                    right: 0,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: List.generate(slides.length, (i) {
-                        final active = i == safeIndex;
-                        return AnimatedContainer(
-                          duration: const Duration(milliseconds: 240),
-                          curve: Curves.easeOutCubic,
-                          margin: const EdgeInsets.symmetric(horizontal: 3),
-                          width: active ? 18 : 6,
-                          height: 6,
-                          decoration: BoxDecoration(
-                            color: active
-                                ? const Color(0xFF60A5FA)
-                                : Colors.white.withValues(alpha: 0.34),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                        );
-                      }),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-        SliverToBoxAdapter(child: AnimatedContainer(
-          duration: s.springMotion && !MediaQuery.disableAnimationsOf(context) ? const Duration(milliseconds: 400) : Duration.zero,
-          height: 24, decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-            colors: [ambient.withValues(alpha: 0.18), _pageBg])),
-        )),
+    final sections = <String, List<Widget>>{
+        'resume': <Widget>[
         // 2. 继续播放（读取 Emby 服务器 Resume）
         if (_embyLoading && _resumeItems.isEmpty)
           SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.fromLTRB(18, 20, 0, 0),
@@ -945,6 +686,8 @@ class _AnimePageState extends State<AnimePage> {
             ),
           ),
         ],
+        ],
+        'daily': <Widget>[
         if (daily.isNotEmpty) ...[
           SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.fromLTRB(18, 18, 18, 10), child: Row(children: [
             Text('每日放映厅', style: TextStyle(color: _fgColor, fontSize: 18, fontWeight: FontWeight.w700)),
@@ -966,6 +709,8 @@ class _AnimePageState extends State<AnimePage> {
             },
           ))),
         ],
+        ],
+        'calendar': <Widget>[
         // 1. Bangumi 周历（每周单独一个集合，封面随机抽取当日新番）
         SliverToBoxAdapter(
           child: Padding(
@@ -974,7 +719,9 @@ class _AnimePageState extends State<AnimePage> {
               children: [
                 Text('Bangumi 周历', style: TextStyle(color: _fgColor, fontSize: 18, fontWeight: FontWeight.w700)),
                 const Spacer(),
-                Text(_bgmLoading ? '加载中…' : '共 7 天', style: TextStyle(color: _subFgColor, fontSize: 12.5)),
+                TextButton.icon(onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => WatchCalendarPage(settings: s, library: _embyItems))),
+                  icon: const Icon(Icons.calendar_month_outlined, size: 18), label: const Text('查看日历')),
               ],
             ),
           ),
@@ -1077,6 +824,8 @@ class _AnimePageState extends State<AnimePage> {
             ),
           ),
         ),
+        ],
+        'shelves': <Widget>[
         // 3. 服务器合集横向海报书架（参考图 1：标题 + 全部 > + 竖版海报/评分/真实集数/年份）
         if (_views.isNotEmpty) ...[
           for (final v in _views)
@@ -1091,6 +840,280 @@ class _AnimePageState extends State<AnimePage> {
           const SliverToBoxAdapter(child: SizedBox(height: 118)),
         ] else
           const SliverToBoxAdapter(child: SizedBox(height: 120)),
+        ],
+    };
+
+    return ArtworkAccent(url: slides.isEmpty ? '' : slides[safeIndex].imageUrl, builder: (context, ambient) => CustomScrollView(
+      slivers: [
+        // 顶部全屏动漫海报轮播 Hero（支持来源与数量设置、自动轮播、指示器）
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: (MediaQuery.sizeOf(context).height * [0.36, 0.45, 0.56][HomeLayout.instance.density]).clamp(230.0, 500.0),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (slides.isEmpty && (_bgmLoading || _embyLoading))
+                  MediaSkeleton(motion: s.springMotion, hero: true)
+                else if (slides.isEmpty)
+                  Container(
+                    color: const Color(0xFF141826),
+                    alignment: Alignment.center,
+                    child: const Text(
+                      '暂无可轮播海报\n请在「我的 → 首页轮播设置」调整来源或连接 Emby',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white54, fontSize: 13.5, height: 1.5),
+                    ),
+                  )
+                else
+                  PageView.builder(
+                    controller: _heroController,
+                    itemCount: slides.length,
+                    onPageChanged: (idx) => setState(() => _heroIndex = idx),
+                    itemBuilder: (_, i) {
+                      final slide = slides[i];
+                      final resume = slide.embyItem == null ? null : _resumeItems.where(
+                        (e) => e.id == slide.embyItem!.id || e.seriesId == slide.embyItem!.id,
+                      ).firstOrNull;
+                      return ArtworkAccent(url: slide.imageUrl, onDarkSurface: true, builder: (context, accent) => GestureDetector(
+                        onTap: () {
+                          if (slide.embyItem != null) {
+                            _openDetail(slide.embyItem!);
+                          } else if (slide.bangumiItem != null) {
+                            _showHeroBangumiSheet(slide.bangumiItem!);
+                          }
+                        },
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (slide.imageUrl.isNotEmpty)
+                              ArtworkZoom(key: ValueKey(slide.imageUrl), motion: s.springMotion, child: Image.network(
+                                slide.imageUrl,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => Container(color: const Color(0xFF141826)),
+                              ))
+                            else
+                              Container(color: const Color(0xFF141826)),
+                            const DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  stops: [0.0, 0.42, 0.82, 1.0],
+                                  colors: [
+                                    Color(0x66000000),
+                                    Colors.transparent,
+                                    Color(0xD90A0C14),
+                                    Color(0xFF0A0C14),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            IgnorePointer(child: DecoratedBox(decoration: BoxDecoration(
+                              gradient: LinearGradient(begin: Alignment.bottomLeft, end: Alignment.topRight,
+                                colors: [accent.withValues(alpha: 0.22), Colors.transparent, Colors.transparent]),
+                            ))),
+                            Positioned(
+                              left: 20,
+                              right: 20,
+                              bottom: 26,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text('FEATURED  /  推荐',
+                                    style: TextStyle(color: accent, fontSize: 10,
+                                      fontWeight: FontWeight.w700, letterSpacing: 1.8)),
+                                  const SizedBox(height: 8),
+                                  MediaReveal(key: ValueKey('title_' + slide.imageUrl), motion: s.springMotion, child: MediaLogoTitle(
+                                    tmdbApiKey: s.tmdbApiKey,
+                                    title: slide.title,
+                                    altTitle: slide.altTitle,
+                                    fallbackLogoUrl: slide.fallbackLogoUrl,
+                                    preferMovie: slide.preferMovie,
+                                    maxHeight: 82,
+                                    maxWidth: 270,
+                                    alignment: Alignment.centerLeft,
+                                    fallbackStyle: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 27,
+                                      fontWeight: FontWeight.w800,
+                                      shadows: [Shadow(color: Colors.black87, blurRadius: 12)],
+                                    ),
+                                  )),
+                                  const SizedBox(height: 10),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    alignment: WrapAlignment.start,
+                                    children: [
+                                      for (final g in slide.genres)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: Colors.white.withValues(alpha: 0.16),
+                                            borderRadius: BorderRadius.circular(999),
+                                          ),
+                                          child: Text(g, style: const TextStyle(color: Colors.white, fontSize: 10.5)),
+                                        ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: accent.withValues(alpha: 0.30),
+                                          borderRadius: BorderRadius.circular(999),
+                                          border: Border.all(color: accent.withValues(alpha: 0.6)),
+                                        ),
+                                        child: Text(
+                                          slide.embyItem != null ? '简介 / 详情 ›' : 'Bangumi 简介 ›',
+                                          style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    slide.overview.trim().isNotEmpty
+                                        ? slide.overview.trim()
+                                        : '点击查看详情与简介',
+                                    maxLines: 1,
+                                    textAlign: TextAlign.start,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.45),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  MediaReveal(key: ValueKey('actions_' + slide.imageUrl), motion: s.springMotion, delay: .22,
+                                    child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                                  if (resume != null) FilledButton.icon(
+                                    style: FilledButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.black,
+                                      minimumSize: const Size(0, 36)),
+                                    onPressed: () => _playResume(resume),
+                                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                                    label: Text('继续播放 ${resume.episodeCode}'),
+                                  ),
+                                  FilledButton.icon(
+                                    style: FilledButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.black,
+                                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                                      minimumSize: const Size(0, 36)),
+                                    onPressed: () {
+                                      if (slide.embyItem != null) { _openDetail(slide.embyItem!); }
+                                      else if (slide.bangumiItem != null) { _showHeroBangumiSheet(slide.bangumiItem!); }
+                                    },
+                                    icon: const Icon(Icons.info_outline_rounded, size: 17),
+                                    label: Text(slide.embyItem != null ? '查看详情' : '番剧简介'),
+                                  ),
+                                  ])),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ));
+                    },
+                  ),
+                // 顶部悬浮控制栏
+                SafeArea(
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      child: Row(
+                        children: [
+                          if (!widget.embedded) ...[
+                            _CircleBlurBtn(
+                              icon: Icons.arrow_back_ios_new_rounded,
+                              onTap: () => Navigator.of(context).pop(),
+                            ),
+                            const SizedBox(width: 10),
+                          ],
+                          GestureDetector(
+                            onTap: () => setState(() => _tab = 2),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(999),
+                              child: BackdropFilter(
+                                filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.36),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.dns_rounded,
+                                        size: 14,
+                                        color: s.hasEmbyConfig ? const Color(0xFF4ADE80) : Colors.white54,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        s.hasEmbyConfig ? 'Emby' : '未连接',
+                                        style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w700),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const Spacer(),
+                          _CircleBlurBtn(icon: Icons.playlist_play_rounded, onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(builder: (_) => WatchPlanPage(settings: s)))),
+                          const SizedBox(width: 8),
+                          _CircleBlurBtn(
+                            icon: Icons.tune_rounded,
+                            onTap: () async { await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const HomeLayoutPage())); if (mounted) setState(() {}); },
+                          ),
+                          const SizedBox(width: 8),
+                          _CircleBlurBtn(
+                            icon: Icons.refresh_rounded,
+                            onTap: () {
+                              _loadBangumi();
+                              _loadEmbyAll();
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                // 底部胶囊圆点指示器
+                if (slides.length > 1)
+                  Positioned(
+                    bottom: 6,
+                    left: 0,
+                    right: 0,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: List.generate(slides.length, (i) {
+                        final active = i == safeIndex;
+                        return AnimatedContainer(
+                          duration: const Duration(milliseconds: 240),
+                          curve: Curves.easeOutCubic,
+                          margin: const EdgeInsets.symmetric(horizontal: 3),
+                          width: active ? 18 : 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: active
+                                ? const Color(0xFF60A5FA)
+                                : Colors.white.withValues(alpha: 0.34),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                        );
+                      }),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        SliverToBoxAdapter(child: AnimatedContainer(
+          duration: s.springMotion && !MediaQuery.disableAnimationsOf(context) ? const Duration(milliseconds: 400) : Duration.zero,
+          height: 24, decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+            colors: [ambient.withValues(alpha: 0.18), _pageBg])),
+        )),
+        for (final section in HomeLayout.instance.order) ...sections[section]!,
+        const SliverToBoxAdapter(child: SizedBox(height: 20)),
       ],
     ));
   }

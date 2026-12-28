@@ -74,6 +74,15 @@ class BangumiService {
     'Accept': 'application/json',
   };
 
+  static Future<List<({BangumiAnime anime, String relation})>> relations(int id) async {
+    final res = await http.get(Uri.https('api.bgm.tv', '/v0/subjects/$id/subjects'), headers: _headers)
+        .timeout(const Duration(seconds: 12));
+    if (res.statusCode != 200) throw Exception('Bangumi 请求失败（HTTP ${res.statusCode}）');
+    final list = jsonDecode(utf8.decode(res.bodyBytes)) as List;
+    return [for (final raw in list.whereType<Map>())
+      (anime: BangumiAnime.fromJson(raw.cast<String, dynamic>()), relation: raw['relation'] as String? ?? '关联')];
+  }
+
   static Future<List<BangumiDay>> fetchCalendar() async {
     final uri = Uri.https('api.bgm.tv', '/calendar');
     try {

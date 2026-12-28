@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -20,6 +21,8 @@ import '../theme/ir_theme.dart';
 import '../widgets/danmaku_overlay.dart';
 import '../widgets/liquid_glass.dart';
 import '../widgets/media_logo_title.dart';
+import 'quality_compare_page.dart';
+import 'subtitle_search_page.dart';
 
 class PlayerPage extends StatefulWidget {
   final String itemId;
@@ -141,6 +144,44 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   // SDR 转 HDR 4 档（0=关闭, 1=低·500 nit, 2=中·750 nit, 3=高·1000 nit）
 
   bool _showEnhancePanel = false;
+  int _sidePanel = 0;
+  int? _sideSeason;
+
+  void _openSideEpisodes() {
+    final current = widget.episodesQueue.where((e) => e.id == _curItemId).firstOrNull;
+    setState(() { _sideSeason = current?.parentIndexNumber; _sidePanel = _sidePanel == 1 ? 0 : 1; });
+  }
+
+  Widget _landscapePanel() {
+    final seasons = groupEpisodesBySeason(widget.episodesQueue);
+    final season = seasons.containsKey(_sideSeason) ? _sideSeason : seasons.keys.firstOrNull;
+    return Material(color: const Color(0xF0181C2B), child: SafeArea(child: Column(children: [
+      Row(children: [
+        Expanded(child: Padding(padding: const EdgeInsets.only(left: 16), child: Text(_sidePanel == 1 ? '选集' : '播放设置',
+          style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)))),
+        IconButton(onPressed: () => setState(() => _sidePanel = 0), icon: const Icon(Icons.close, color: Colors.white70)),
+      ]),
+      const Divider(color: Colors.white24, height: 1),
+      Expanded(child: ListView(children: _sidePanel == 1 ? [
+        for (final key in seasons.keys) RadioListTile<int>(value: key, groupValue: season,
+          title: Text(seasonLabel(key), style: const TextStyle(color: Colors.white)),
+          onChanged: (v) => setState(() => _sideSeason = v)),
+        for (final ep in seasons[season] ?? const <EmbyMediaItem>[]) ListTile(
+          title: Text(ep.episodeCode + ' · ' + ep.name, style: TextStyle(color: ep.id == _curItemId ? Colors.amber : Colors.white)),
+          onTap: () { setState(() => _sidePanel = 0); if (ep.id != _curItemId) _switchEpisode(ep); }),
+      ] : [
+        ListTile(title: const Text('线条锐化', style: TextStyle(color: Colors.white)),
+          subtitle: Slider(value: _srTier.toDouble(), min: 0, max: 4, divisions: 4,
+            label: AppSettings.animeSrLabelFor(_srTier), onChanged: (v) async {
+              setState(() => _srTier = v.round()); await _applyVideoEnhancements();
+            })),
+        for (final action in [('字幕与样式', _showSubtitleSheet), ('音频轨道', _showAudioSheet),
+          ('弹幕', _showDanmakuSheet), ('全部播放设置', _showPlaybackSettings)])
+          ListTile(title: Text(action.$1, style: const TextStyle(color: Colors.white)),
+            onTap: () { setState(() => _sidePanel = 0); action.$2(); }),
+      ])),
+    ])));
+  }
 
   String get _resumeKey => 'ir_emby_pos_$_curItemId';
 
@@ -762,6 +803,25 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     if (mounted && wasPlaying) await _player.play();
   }
 
+  Future<void> _compareQuality() async {
+    final wasPlaying = _playing;
+    await _player.pause();
+    try {
+      await _setMpv('glsl-shaders', '');
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      final frame = await _player.screenshot();
+      if (frame == null) throw StateError('截图不可用');
+      if (!mounted) return;
+      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => QualityComparePage(
+        frame: Uint8List.fromList(frame), initialTier: _srTier)));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('无法获取当前画面')));
+    } finally {
+      await _applyVideoEnhancements();
+      if (wasPlaying && mounted) await _player.play();
+    }
+  }
+
   Future<void> _showPlaybackSettings() async {
     final choice = await showModalBottomSheet<int>(context: context, backgroundColor: Colors.transparent,
       isScrollControlled: true, builder: (ctx) => SafeArea(child: Padding(
@@ -774,6 +834,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
               (Icons.subtitles_rounded, '字幕与样式'), (Icons.audiotrack_rounded, '音频轨道'),
               (Icons.auto_awesome_rounded, '画面锐化'), (Icons.forum_rounded, '弹幕'),
               (Icons.bookmark_outline_rounded, '镜头书签'), (Icons.edit_note_rounded, '观影手账'),
+              (Icons.compare_rounded, '同帧画质对比'), (Icons.monitor_heart_outlined, '播放诊断'),
+              (Icons.manage_search_rounded, '字幕片段搜索'),
               if (Platform.isAndroid) (Icons.hdr_on_rounded, '原生 HDR 播放'),
             ]) ListTile(leading: Icon(item.$1, color: Colors.white70),
               title: Text(item.$2, style: const TextStyle(color: Colors.white)),
@@ -781,7 +843,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
               onTap: () => Navigator.of(ctx).pop(
                 item.$2 == '字幕与样式' ? 0 : item.$2 == '音频轨道' ? 1 :
                 item.$2 == '画面锐化' ? 2 : item.$2 == '弹幕' ? 3 : item.$2 == '镜头书签' ? 5 :
-                item.$2 == '观影手账' ? 6 : 4)),
+                item.$2 == '观影手账' ? 6 : item.$2 == '同帧画质对比' ? 7 : item.$2 == '播放诊断' ? 8 : item.$2 == '字幕片段搜索' ? 9 : 4)),
           ])),
         ),
       )));
@@ -794,7 +856,34 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       case 4: await _openNativeHdr(); break;
       case 5: await _saveViewingEntry(journal: false); break;
       case 6: await _saveViewingEntry(journal: true); break;
+      case 7: await _compareQuality(); break;
+      case 8: await _showDiagnostics(); break;
+      case 9:
+        final time = await Navigator.of(context).push<Duration>(MaterialPageRoute<Duration>(
+          builder: (_) => SubtitleSearchPage(itemId: _curItemId)));
+        if (time != null && mounted) await _player.seek(time);
+        break;
     }
+  }
+
+  Future<void> _showDiagnostics() async {
+    final report = [
+      '设备 ' + Platform.operatingSystem + ' ' + Platform.operatingSystemVersion,
+      '播放器 libmpv · ' + (_playing ? '播放中' : '已暂停'),
+      '缓冲 ' + (_buffering ? '是' : '否'),
+      '位置 ' + _fmt(_position) + ' / ' + _fmt(_duration),
+      '速度 ' + _rate.toString() + '× · 锐化 ' + AppSettings.animeSrLabelFor(_srTier),
+      '片源标记 ' + widget.specBadges.join(' / '),
+      '显示器 HDR 输出状态需要设备和系统确认',
+    ].join('\n');
+    if (!mounted) return;
+    await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('播放诊断'), content: SingleChildScrollView(child: Text(report)),
+      actions: [TextButton(onPressed: () async {
+        await Clipboard.setData(ClipboardData(text: report));
+        if (ctx.mounted) Navigator.pop(ctx);
+      }, child: const Text('复制报告')), TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关闭'))],
+    ));
   }
 
   Future<void> _cycleSpeed() async {
@@ -1305,6 +1394,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     final resBadge = _curSpecBadges.isNotEmpty ? _curSpecBadges.first : '';
     final rangeBadge = _curSpecBadges.where((b) => const ['HDR', 'HLG', 'Dolby Vision', 'SDR'].contains(b)).firstOrNull;
     final screenW = MediaQuery.of(context).size.width;
+    final sideVisible = screenW >= 850 && _sidePanel != 0;
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -1418,7 +1508,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
         child: Stack(
           fit: StackFit.expand,
           children: [
-            Center(
+            Padding(padding: EdgeInsets.only(right: sideVisible ? 280 : 0), child: Center(
               child: Video(
                 controller: _controller,
                 fit: _fillScreen ? BoxFit.cover : BoxFit.contain,
@@ -1426,7 +1516,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                 // 关键修复：关闭 media_kit_video 自带的 Flutter 黑底字幕层，彻底消除与 libmpv 原生 ASS 字幕的双层重叠！
                 subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false),
               ),
-            ),
+            )),
             // 亮度调节遮罩层
             if (_brightness < 0.99)
               IgnorePointer(
@@ -1855,12 +1945,12 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                                     IconButton(
                                       tooltip: '选集',
                                       icon: const Icon(Icons.format_list_numbered_rounded, color: Colors.white, size: 21),
-                                      onPressed: _showEpisodesSheet,
+                                      onPressed: () => screenW >= 850 ? _openSideEpisodes() : _showEpisodesSheet(),
                                     ),
                                   IconButton(
                                     tooltip: '播放设置',
                                     icon: const Icon(Icons.tune_rounded, color: Colors.white),
-                                    onPressed: _showPlaybackSettings,
+                                    onPressed: () => screenW >= 850 ? setState(() => _sidePanel = _sidePanel == 2 ? 0 : 2) : _showPlaybackSettings(),
                                   ),
                                   TextButton(
                                     onPressed: _cycleSpeed,
@@ -1996,6 +2086,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                   ),
                 ),
               ),
+            if (sideVisible) Positioned(right: 0, top: 0, bottom: 0, width: 280, child: _landscapePanel()),
           ],
         ),
       ),

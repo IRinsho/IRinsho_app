@@ -5,6 +5,7 @@ import 'data/archive_models.dart';
 import 'data/archive_repo.dart';
 import 'data/update_service.dart';
 import 'data/viewing_store.dart';
+import 'data/home_layout.dart';
 import 'pages/anime_page.dart';
 import 'pages/atlas_page.dart';
 import 'pages/home_page.dart';
@@ -23,6 +24,7 @@ void main() async {
   final settings = AppSettings();
   await settings.load();
   await ViewingStore.instance.load();
+  await HomeLayout.instance.load();
   runApp(IRinshoApp(settings: settings));
 }
 

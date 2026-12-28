@@ -14,7 +14,26 @@ permissions:
   contents: write
 
 jobs:
+  quality:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.4'
+          cache: true
+      - uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-linux-3.50.4-${{ hashFiles('pubspec.yaml') }}
+      - run: flutter pub get
+      - run: flutter analyze lib --no-pub --no-fatal-infos --no-fatal-warnings
+      - run: flutter test --no-pub
   build-apk:
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,6 +47,11 @@ jobs:
         with:
           flutter-version: '3.50.4'
           cache: true
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-linux-3.50.4-${{ hashFiles('pubspec.yaml') }}
 
       - name: Read app version
         id: ver
@@ -225,12 +249,6 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Analyze Dart code
-        run: flutter analyze lib --no-pub --no-fatal-infos --no-fatal-warnings
-
-      - name: Run regression tests
-        run: flutter test --no-pub test/lumiark_test.dart test/episode_seasons_test.dart test/media_ui_test.dart test/viewing_features_test.dart
-
       - name: Build release APK
         run: |
           TARGETS="android-arm64"
@@ -249,12 +267,22 @@ jobs:
           name: irinsho-apk-${{ steps.ver.outputs.tag }}
           path: build/app/outputs/flutter-apk/*.apk
 
+  publish:
+    needs: [quality, build-apk]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: irinsho-apk-${{ needs.build-apk.outputs.tag }}
+          path: release-apk
       - name: Publish APK to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.ver.outputs.tag }}
-          name: 琉璃映记 LumiArk ${{ steps.ver.outputs.tag }}
+          tag_name: ${{ needs.build-apk.outputs.tag }}
+          name: 琉璃映记 LumiArk ${{ needs.build-apk.outputs.tag }}
           make_latest: "true"
+          body_path: RELEASE_NOTES.md
           generate_release_notes: true
           overwrite_files: true
-          files: build/app/outputs/flutter-apk/*.apk
+          files: release-apk/*.apk

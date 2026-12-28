@@ -74,6 +74,23 @@ class ViewingStore extends ChangeNotifier {
 
   Future<void> add(ViewingEntry entry) { _entries.insert(0, entry); return _save(); }
   Future<void> remove(String id) { _entries.removeWhere((e) => e.id == id); return _save(); }
+  Future<void> reorderBookmarks(List<String> ids) {
+    final order = {for (var i = 0; i < ids.length; i++) ids[i]: i};
+    final bookmarks = _entries.where((e) => e.kind == 'bookmark').toList()
+      ..sort((a, b) => (order[a.id] ?? ids.length).compareTo(order[b.id] ?? ids.length));
+    _entries..removeWhere((e) => e.kind == 'bookmark')..addAll(bookmarks);
+    return _save();
+  }
+
+  Future<void> merge(List<ViewingEntry> entries, List<ViewingStat> stats) {
+    final existing = _entries.map((e) => e.id).toSet();
+    _entries.insertAll(0, entries.where((e) => existing.add(e.id)));
+    for (final stat in stats) {
+      final key = '${stat.day}|${stat.itemId}';
+      if ((_stats[key]?.seconds ?? -1) < stat.seconds) _stats[key] = stat;
+    }
+    return _save();
+  }
   Future<void> record({required String itemId, required String title, required String series, required int seconds,
     List<String> genres = const [], DateTime? date}) {
     if (seconds <= 0) return Future.value();

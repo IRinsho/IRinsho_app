@@ -1,5 +1,22 @@
 import 'package:flutter/material.dart';
 
+class MediaReveal extends StatelessWidget {
+  final Widget child;
+  final bool motion;
+  final double delay;
+  const MediaReveal({super.key, required this.child, required this.motion, this.delay = 0});
+  @override
+  Widget build(BuildContext context) {
+    final enabled = motion && !MediaQuery.disableAnimationsOf(context);
+    return TweenAnimationBuilder<double>(tween: Tween(begin: 0, end: 1),
+      duration: enabled ? const Duration(milliseconds: 650) : Duration.zero,
+      child: child, builder: (_, value, child) {
+        final progress = Curves.easeOutCubic.transform(((value - delay) / (1 - delay)).clamp(0.0, 1.0));
+        return Opacity(opacity: progress, child: Transform.translate(offset: Offset(0, (1 - progress) * 12), child: child));
+      });
+  }
+}
+
 class ArtworkZoom extends StatelessWidget {
   final Widget child;
   final bool motion;

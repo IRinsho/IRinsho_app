@@ -1,15 +1,18 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../data/emby_service.dart';
 import '../data/episode_seasons.dart';
+import '../data/watch_plan.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import '../widgets/bounce_tap.dart';
 import '../widgets/artwork_accent.dart';
 import '../widgets/media_logo_title.dart';
 import 'player_page.dart';
+import 'subject_relations_page.dart';
 
 class AnimeDetailPage extends StatefulWidget {
   final AppSettings settings;
@@ -35,6 +38,7 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
   bool _loading = true;
   bool _isFavorite = false;
   bool _expandOverview = false;
+  bool _episodeList = false;
   int _artTab = 0; // 0=海报, 1=剧照, 2=Logo
 
   @override
@@ -91,6 +95,7 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
 
   Future<void> _toggleFavorite() async {
     final next = !_isFavorite;
+    if (widget.settings.springMotion) HapticFeedback.lightImpact();
     setState(() => _isFavorite = next);
     try {
       await EmbyService.setFavorite(
@@ -296,6 +301,17 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                 ),
               ),
             ),
+            SliverAppBar(
+              pinned: true, backgroundColor: const Color(0xFF11182D), foregroundColor: Colors.white,
+              title: Text(_item.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+              actions: [IconButton(tooltip: _isFavorite ? '取消收藏' : '收藏', onPressed: _toggleFavorite,
+                icon: AnimatedSwitcher(duration: widget.settings.springMotion && !MediaQuery.disableAnimationsOf(context)
+                  ? const Duration(milliseconds: 260) : Duration.zero,
+                  child: Icon(_isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                    key: ValueKey(_isFavorite), color: _isFavorite ? const Color(0xFFFF6599) : Colors.white,
+                    shadows: _isFavorite && widget.settings.springMotion && !MediaQuery.disableAnimationsOf(context)
+                      ? const [Shadow(color: Color(0xFFFF6599), blurRadius: 14)] : const [])))],
+            ),
             SliverPadding(
               padding: EdgeInsets.fromLTRB(
                 ((MediaQuery.sizeOf(context).width - 900) / 2).clamp(18.0, double.infinity),
@@ -410,6 +426,15 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                       ],
                     ),
                   ],
+                  Wrap(spacing: 8, children: [
+                    TextButton.icon(onPressed: () async {
+                      final added = await WatchPlan.toggle(_item);
+                      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(added ? '已加入观看计划' : '已移出观看计划')));
+                    }, icon: const Icon(Icons.playlist_add_rounded), label: const Text('切换观看计划')),
+                    TextButton.icon(onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                      builder: (_) => SubjectRelationsPage(title: _item.displayTitle))),
+                      icon: const Icon(Icons.account_tree_outlined), label: const Text('作品关系')),
+                  ]),
                   // 分集横滑卡片
                   if (_loading) ...[
                     const SizedBox(height: 28),
@@ -424,6 +449,9 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                         ),
                         const Spacer(),
                         Text('${seasonEpisodes.length} 集', style: const TextStyle(color: Colors.white60, fontSize: 13)),
+                        IconButton(tooltip: _episodeList ? '卡片布局' : '列表布局',
+                          onPressed: () => setState(() => _episodeList = !_episodeList),
+                          icon: Icon(_episodeList ? Icons.grid_view_rounded : Icons.view_list_rounded, color: Colors.white70)),
                       ],
                     ),
                     const SizedBox(height: 10),
@@ -453,7 +481,14 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    SizedBox(
+                    if (_episodeList) ...[
+                      for (final ep in seasonEpisodes) ListTile(contentPadding: EdgeInsets.zero,
+                        leading: Icon(ep.played ? Icons.check_circle_outline : Icons.play_circle_outline, color: Colors.white70),
+                        title: Text(ep.episodeCode + ' · ' + ep.name, style: const TextStyle(color: Colors.white)),
+                        subtitle: ep.overview.isEmpty ? null : Text(ep.overview, maxLines: 2, overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white60)),
+                        onTap: () => _playEpisode(ep, queue: _episodes)),
+                    ] else SizedBox(
                       height: MediaQuery.sizeOf(context).width >= 700 ? 370 : 186,
                       child: GridView.builder(
                         scrollDirection: Axis.horizontal,

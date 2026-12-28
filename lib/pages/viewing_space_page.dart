@@ -7,8 +7,12 @@ import 'package:path_provider/path_provider.dart';
 import '../data/archive_models.dart';
 import '../data/emby_service.dart';
 import '../data/viewing_store.dart';
+import '../data/viewing_backup.dart';
+import '../data/local_documents.dart';
 import '../state/app_settings.dart';
 import 'notes_page.dart';
+import 'frame_album_page.dart';
+import 'year_review_page.dart';
 import 'player_page.dart';
 
 class ViewingSpacePage extends StatefulWidget {
@@ -25,6 +29,42 @@ class _ViewingSpacePageState extends State<ViewingSpacePage> {
   final store = ViewingStore.instance;
   String? _series;
   int? _reportYear = DateTime.now().year;
+  bool _backupBusy = false;
+
+  Future<void> _backup(bool restore) async {
+    if (_backupBusy) return;
+    setState(() => _backupBusy = true);
+    try {
+      if (restore) {
+        final bytes = await LocalDocuments.openJson();
+        if (bytes == null || !mounted) return;
+        final data = ViewingBackup.parse(bytes);
+        var layout = true;
+        final ok = await showDialog<bool>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, update) => AlertDialog(
+          title: const Text('检查备份'), content: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('包含 ' + (data['entries'] as List).length.toString() + ' 条记录、' + (data['stats'] as List).length.toString() + ' 条统计。相同记录会保留本机版本。'),
+            CheckboxListTile(value: layout, onChanged: (v) => update(() => layout = v ?? false), title: const Text('恢复首页布局')),
+          ]), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('合并导入'))],
+        )));
+        if (ok != true) return;
+        await ViewingBackup.restore(data, restoreLayout: layout);
+      } else {
+        var direct = false;
+        final ok = await showDialog<bool>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, update) => AlertDialog(
+          title: const Text('导出本地备份'), content: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('包含观影记录、统计、首页布局和可用截图。截图总量超过 60 MB 时，后续截图会省略。'),
+            CheckboxListTile(value: direct, onChanged: (v) => update(() => direct = v ?? false), title: const Text('包含直链地址（可能含令牌）')),
+          ]), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('选择保存位置'))],
+        )));
+        if (ok != true) return;
+        await ViewingBackup.export(includeDirectUrls: direct);
+      }
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('备份操作失败，请检查文件和可用空间')));
+    } finally { if (mounted) setState(() => _backupBusy = false); }
+  }
 
   void _play(ViewingEntry entry) {
     final s = widget.settings;
@@ -87,10 +127,13 @@ class _ViewingSpacePageState extends State<ViewingSpacePage> {
 
   Widget _entries(List<ViewingEntry> entries, String empty) {
     if (entries.isEmpty) return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(empty, textAlign: TextAlign.center)));
-    return ListView.separated(padding: const EdgeInsets.fromLTRB(16, 16, 16, 32), itemCount: entries.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 10), itemBuilder: (_, i) {
-        final e = entries[i];
-        return Card(clipBehavior: Clip.antiAlias, child: ListTile(
+    final groups = <String, List<ViewingEntry>>{};
+    for (final e in entries) { (groups[viewingDay(e.createdAt)] ??= []).add(e); }
+    final days = groups.keys.toList()..sort((a, b) => b.compareTo(a));
+    return ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 32), children: [
+      for (final day in days) Card(child: ExpansionTile(key: PageStorageKey(day + empty),
+        initiallyExpanded: day == days.first, title: Text(day), subtitle: Text(groups[day]!.length.toString() + ' 条记录'),
+        children: [for (final e in groups[day]!) ListTile(
           leading: e.imagePath.isEmpty ? Icon(e.kind == 'journal' ? Icons.edit_note_rounded : Icons.bookmark_rounded)
               : ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.file(File(e.imagePath), width: 70,
                 height: 48, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined))),
@@ -98,8 +141,9 @@ class _ViewingSpacePageState extends State<ViewingSpacePage> {
           subtitle: Text('${viewingDay(e.createdAt)} · ${_time(e.positionMs)}${e.note.isEmpty ? '' : '\n${e.note}'}',
             maxLines: 2, overflow: TextOverflow.ellipsis), trailing: const Icon(Icons.chevron_right_rounded),
           onTap: () => _details(e),
-        ));
-      });
+        )],
+      )),
+    ]);
   }
 
   Widget _report(List<ViewingStat> allStats) {
@@ -191,7 +235,13 @@ class _ViewingSpacePageState extends State<ViewingSpacePage> {
 
   @override
   Widget build(BuildContext context) => DefaultTabController(length: 4, initialIndex: widget.initialTab,
-    child: Scaffold(appBar: AppBar(title: const Text('观影空间'), bottom: const TabBar(isScrollable: true,
+    child: Scaffold(appBar: AppBar(title: const Text('观影空间'), actions: [
+      PopupMenuButton<bool>(tooltip: '备份与恢复', enabled: !_backupBusy, onSelected: _backup, itemBuilder: (_) => const [
+        PopupMenuItem(value: false, child: Text('导出备份')), PopupMenuItem(value: true, child: Text('导入备份')),
+      ]),
+      IconButton(tooltip: '画面收藏册', icon: const Icon(Icons.photo_library_outlined), onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const FrameAlbumPage()))),
+      IconButton(tooltip: '年度回顾', icon: const Icon(Icons.auto_stories_outlined), onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const YearReviewPage()))),
+    ], bottom: const TabBar(isScrollable: true,
       tabs: [Tab(text: '手账'), Tab(text: '书签'), Tab(text: '报告'), Tab(text: '关联图谱')])),
       body: AnimatedBuilder(animation: store, builder: (_, __) => TabBarView(children: [
         _entries(store.entries.where((e) => e.kind == 'journal').toList(), '播放时打开设置，写下第一篇观影手账。'),
