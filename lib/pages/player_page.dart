@@ -16,6 +16,7 @@ import '../data/emby_service.dart';
 import '../data/episode_seasons.dart';
 import '../data/playback_chapters.dart';
 import '../data/playback_preferences.dart';
+import '../data/playback_progress_store.dart';
 import '../data/playback_session.dart';
 import '../data/system_playback.dart';
 import '../data/viewing_store.dart';
@@ -157,7 +158,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   Duration _recoveryStart = Duration.zero;
   final _session = PlaybackSession();
   Future<void> _positionWrites = Future.value();
-  Future<void> _reports = Future.value();
+  Future<void> _progressWrites = Future.value();
   bool _restoredAudio = false, _restoredSubtitle = false;
   int _lastPositionPaint = -1;
   bool get _networkStream => _curStreamUrl.startsWith('https://') || _curStreamUrl.startsWith('http://');
@@ -363,7 +364,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     ])));
   }
 
-  String get _resumeKey => PlaybackPosition.key(widget.settings.embyServerUrl, _curItemId);
+  String get _resumeKey => PlaybackPosition.key(widget.settings.embyServerUrl, _curItemId, user: widget.settings.embyUserId);
   String get _legacyResumeKey => 'ir_emby_pos_$_curItemId';
 
   void _beginWatch() {
@@ -897,12 +898,14 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     final s = widget.settings;
     if (!s.hasEmbyConfig || _curItemId.startsWith('direct_') || _position <= Duration.zero) return;
     final ticks = _position.inMicroseconds * 10;
-    final server = s.embyServerUrl, key = s.embyApiKey, item = _curItemId;
-    final report = _reports.then((_) => EmbyService.reportPlaybackProgress(
-      serverUrl: server, apiKey: key, itemId: item, positionTicks: ticks,
-      isPaused: isPaused, stopped: stopped,
-    ));
-    _reports = report.catchError((Object _) {});
+    final server = s.embyServerUrl, key = s.embyApiKey, user = s.embyUserId, item = _curItemId;
+    final write = _progressWrites.then((_) async {
+      await PlaybackProgressStore.instance.record(server: server, user: user, item: item,
+        ticks: ticks, paused: isPaused, stopped: stopped);
+      unawaited(PlaybackProgressStore.instance.flush(server: server, user: user, apiKey: key)
+        .catchError((Object _) {}));
+    });
+    _progressWrites = write.catchError((Object _) {});
   }
 
   Future<void> _saveProgress({bool stopped = false}) async {

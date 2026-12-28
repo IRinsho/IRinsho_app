@@ -35,7 +35,19 @@ jobs:
         with:
           path: ~/.pub-cache
           key: pub-linux-3.50.4-${{ hashFiles('pubspec.yaml', 'pubspec.lock') }}
-      - run: flutter pub get
+      - name: Resolve dependencies
+        run: |
+          if [ -f pubspec.lock ]; then
+            flutter pub get --enforce-lockfile
+          else
+            flutter pub get
+          fi
+      - name: Upload initial dependency lock
+        if: hashFiles('pubspec.lock') == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: flutter-pubspec-lock
+          path: pubspec.lock
       - run: flutter analyze lib --no-pub --no-fatal-infos --no-fatal-warnings
       - run: flutter test --no-pub
   build-apk:
@@ -262,7 +274,12 @@ jobs:
           fi
 
       - name: Install dependencies
-        run: flutter pub get
+        run: |
+          if [ -f pubspec.lock ]; then
+            flutter pub get --enforce-lockfile
+          else
+            flutter pub get
+          fi
 
       - name: Build release APK
         run: |

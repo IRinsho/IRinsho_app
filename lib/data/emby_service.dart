@@ -691,7 +691,7 @@ class EmbyService {
   }
 
   /// 向 Emby 服务器实时上报播放进度（确保「继续播放」即时刷新）
-  static Future<void> reportPlaybackProgress({
+  static Future<bool> reportPlaybackProgress({
     required String serverUrl,
     required String apiKey,
     required String itemId,
@@ -700,11 +700,11 @@ class EmbyService {
     bool stopped = false,
   }) async {
     final base = normalizeServer(serverUrl);
-    if (base.isEmpty || apiKey.isEmpty || itemId.isEmpty) return;
+    if (base.isEmpty || apiKey.isEmpty || itemId.isEmpty) return false;
     final endpoint = stopped ? '/Sessions/Playing/Stopped' : '/Sessions/Playing/Progress';
     final uri = Uri.parse('$base$endpoint');
     try {
-      await ApiClient
+      final response = await ApiClient
           .post(
             uri,
             headers: _headers(apiKey),
@@ -716,6 +716,7 @@ class EmbyService {
             }),
           )
           .timeout(const Duration(seconds: 6));
-    } catch (_) {}
+      return response.statusCode >= 200 && response.statusCode < 300;
+    } catch (_) { return false; }
   }
 }

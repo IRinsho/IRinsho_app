@@ -11,6 +11,7 @@ import '../data/archive_models.dart';
 import 'global_search_page.dart';
 import '../data/home_layout.dart';
 import '../data/continue_preferences.dart';
+import '../data/playback_progress_store.dart';
 import 'home_layout_page.dart';
 import 'watch_calendar_page.dart';
 import 'watch_plan_page.dart';
@@ -312,6 +313,8 @@ class _AnimePageState extends State<AnimePage> {
     if (!s.hasEmbyConfig) return;
     final ticket = ++_embyRequest;
     final server = s.embyServerUrl, key = s.embyApiKey, user = s.embyUserId;
+    unawaited(PlaybackProgressStore.instance.flush(server: server, user: user, apiKey: key)
+      .catchError((Object _) {}));
     bool current() => mounted && ticket == _embyRequest;
     setState(() { _embyLoading = true; _embyError = ''; });
     Future<void> load<T>(String label, Future<T> request, void Function(T) apply) async {

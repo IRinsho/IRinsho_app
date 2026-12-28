@@ -24,8 +24,8 @@ class PlaybackSession {
 }
 
 abstract final class PlaybackPosition {
-  static String key(String server, String item) =>
-      'lumiark_position_${sha256.convert(utf8.encode('$server|$item'))}';
+  static String key(String server, String item, {String user = ''}) =>
+      'lumiark_position_${sha256.convert(utf8.encode('$server|$user|$item'))}';
 
   /// Emby does not always provide a modification timestamp. Conflicting
   /// positions remain a user choice when the source cannot be ordered.
