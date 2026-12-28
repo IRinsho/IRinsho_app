@@ -43,7 +43,6 @@ jobs:
             flutter pub get
           fi
       - name: Upload initial dependency lock
-        if: hashFiles('pubspec.lock') == ''
         uses: actions/upload-artifact@v4
         with:
           name: flutter-pubspec-lock
@@ -91,6 +90,13 @@ jobs:
         run: |
           if [ ! -d "android" ]; then
             flutter create --no-pub --platforms=android --org xyz.irinsho --project-name irinsho_app .
+            # flutter create may generate a template lockfile. Restore the
+            # application lock if tracked, otherwise resolve the app below.
+            if git ls-files --error-unmatch pubspec.lock >/dev/null 2>&1; then
+              git show HEAD:pubspec.lock > pubspec.lock
+            else
+              rm -f pubspec.lock
+            fi
           fi
 
       - name: Install native HDR playback
