@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 
 import 'user_collections_page.dart';
@@ -12,6 +10,7 @@ import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import '../widgets/bounce_tap.dart';
 import '../widgets/artwork_accent.dart';
+import '../widgets/liquid_glass.dart';
 import '../widgets/lumi_media.dart';
 import '../widgets/media_logo_title.dart';
 import 'player_page.dart';
@@ -249,11 +248,12 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
                         ),
                       ),
                       const SizedBox(width: 10),
-                      _GlassCircleBtn(
+                      LiquidGlassCircleButton(
                         size: 48,
-                        icon: _isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                        iconColor: _isFavorite ? p.accentLight : p.ink,
-                        onTap: _toggleFavorite,
+                        onImageBackdrop: false,
+                        icon: Icons.playlist_add_rounded,
+                        tooltip: '加入片单',
+                        onTap: () => addToCollection(context, s, _item),
                       ),
                     ],
                   ),
@@ -639,47 +639,6 @@ class _AnimeDetailPageState extends State<AnimeDetailPage> {
           ],
         ),
     ));
-  }
-}
-
-class _GlassCircleBtn extends StatelessWidget {
-  final IconData icon;
-  final VoidCallback onTap;
-  final Color iconColor;
-  final double size;
-
-  const _GlassCircleBtn({
-    required this.icon,
-    required this.onTap,
-    this.iconColor = Colors.white,
-    this.size = 40,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: ClipOval(
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-          child: Container(
-            width: size,
-            height: size,
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.36),
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
-            ),
-            child: AnimatedSwitcher(
-              duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 240),
-              transitionBuilder: (child, animation) => ScaleTransition(
-                scale: CurvedAnimation(parent: animation, curve: Curves.easeOutBack), child: child),
-              child: Icon(icon, key: ValueKey(icon), color: iconColor, size: 19),
-            ),
-          ),
-        ),
-      ),
-    );
   }
 }
 

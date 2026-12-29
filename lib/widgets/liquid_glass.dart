@@ -16,7 +16,7 @@ class LiquidGlassBox extends StatelessWidget {
   final BorderRadius borderRadius;
   final double blur;
   final EdgeInsetsGeometry? padding;
-  final Color tint;
+  final Color? tint;
   final double borderOpacity;
   final List<BoxShadow>? shadows;
 
@@ -26,7 +26,7 @@ class LiquidGlassBox extends StatelessWidget {
     this.borderRadius = const BorderRadius.all(Radius.circular(20)),
     this.blur = 22,
     this.padding,
-    this.tint = const Color(0x66161B2E),
+    this.tint,
     this.borderOpacity = 0.28,
     this.shadows,
   });
@@ -35,14 +35,17 @@ class LiquidGlassBox extends StatelessWidget {
   Widget build(BuildContext context) {
     final highContrast = MediaQuery.highContrastOf(context);
     final p = IrPalette.of(context);
-    final surfaceTint = highContrast ? p.panelElevated : tint.withValues(alpha: .90);
+    final surfaceTint = highContrast
+        ? p.panelElevated
+        : (tint?.withValues(alpha: .90) ?? p.glassFill);
+    final rimColor = p.isDark ? Colors.white : p.ink;
     return Container(
       decoration: BoxDecoration(
         borderRadius: borderRadius,
         boxShadow: shadows ??
             [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.32),
+                color: Colors.black.withValues(alpha: p.isDark ? 0.32 : 0.08),
                 blurRadius: 22,
                 offset: const Offset(0, 10),
               ),
@@ -56,7 +59,8 @@ class LiquidGlassBox extends StatelessWidget {
           child: CustomPaint(
             foregroundPainter: _GlassRimPainter(
               borderRadius: borderRadius,
-              opacity: borderOpacity * .45,
+              opacity: borderOpacity * (p.isDark ? .45 : .32),
+              color: rimColor,
             ),
             child: Container(
               padding: padding,
@@ -76,10 +80,12 @@ class LiquidGlassBox extends StatelessWidget {
 class _GlassRimPainter extends CustomPainter {
   final BorderRadius borderRadius;
   final double opacity;
+  final Color color;
 
   const _GlassRimPainter({
     required this.borderRadius,
     required this.opacity,
+    this.color = Colors.white,
   });
 
   @override
@@ -93,10 +99,10 @@ class _GlassRimPainter extends CustomPainter {
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: [
-          Colors.white.withValues(alpha: (opacity * 1.45).clamp(0.0, 0.85)),
-          Colors.white.withValues(alpha: opacity * 0.35),
-          Colors.white.withValues(alpha: opacity * 0.15),
-          Colors.white.withValues(alpha: opacity * 0.85),
+          color.withValues(alpha: (opacity * 1.45).clamp(0.0, 0.85)),
+          color.withValues(alpha: opacity * 0.35),
+          color.withValues(alpha: opacity * 0.15),
+          color.withValues(alpha: opacity * 0.85),
         ],
         stops: const [0.0, 0.35, 0.68, 1.0],
       ).createShader(rect);
@@ -105,7 +111,9 @@ class _GlassRimPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _GlassRimPainter oldDelegate) =>
-      oldDelegate.borderRadius != borderRadius || oldDelegate.opacity != opacity;
+      oldDelegate.borderRadius != borderRadius ||
+      oldDelegate.opacity != opacity ||
+      oldDelegate.color != color;
 }
 
 /// 液态玻璃圆形图标按钮
@@ -114,8 +122,10 @@ class LiquidGlassCircleButton extends StatelessWidget {
   final VoidCallback onTap;
   final double size;
   final double iconSize;
-  final Color iconColor;
+  final Color? iconColor;
   final double blur;
+  final bool onImageBackdrop;
+  final String? tooltip;
 
   const LiquidGlassCircleButton({
     super.key,
@@ -123,26 +133,44 @@ class LiquidGlassCircleButton extends StatelessWidget {
     required this.onTap,
     this.size = 40,
     this.iconSize = 19,
-    this.iconColor = Colors.white,
+    this.iconColor,
     this.blur = 20,
+    this.onImageBackdrop = true,
+    this.tooltip,
   });
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    final p = IrPalette.of(context);
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    final resolvedIconColor = iconColor ?? (onImageBackdrop ? Colors.white : p.ink);
+    final resolvedTint = onImageBackdrop ? const Color(0x52121626) : p.glassFill;
+
+    Widget button = GestureDetector(
       onTap: onTap,
       child: LiquidGlassBox(
         borderRadius: BorderRadius.circular(size),
         blur: blur,
         borderOpacity: 0.34,
-        tint: const Color(0x52121626),
+        tint: resolvedTint,
         child: SizedBox(
           width: size,
           height: size,
-          child: Icon(icon, color: iconColor, size: iconSize),
+          child: AnimatedSwitcher(
+            duration: disableAnim ? Duration.zero : const Duration(milliseconds: 220),
+            transitionBuilder: (child, animation) => ScaleTransition(
+              scale: CurvedAnimation(parent: animation, curve: Curves.easeOutBack),
+              child: child,
+            ),
+            child: Icon(icon, key: ValueKey(icon), color: resolvedIconColor, size: iconSize),
+          ),
         ),
       ),
     );
+    if (tooltip != null) {
+      button = Tooltip(message: tooltip!, child: button);
+    }
+    return button;
   }
 }
 

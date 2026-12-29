@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../theme/ir_theme.dart';
+
 class MediaReveal extends StatelessWidget {
   final Widget child;
   final bool motion;
@@ -87,8 +89,10 @@ class _MediaSkeletonState extends State<MediaSkeleton> with SingleTickerProvider
 
   @override
   Widget build(BuildContext context) {
-    const fill = Color(0xFF24283A);
-    final blocks = widget.hero ? const ColoredBox(color: fill) : SizedBox(
+    final p = IrPalette.of(context);
+    final fill = p.panel;
+    final highlight = p.isDark ? const Color(0xFF353B50) : p.panelElevated;
+    final blocks = widget.hero ? ColoredBox(color: fill) : SizedBox(
       height: 170,
       child: LayoutBuilder(builder: (_, constraints) {
         final count = (constraints.maxWidth / 192).floor().clamp(1, 10);
@@ -109,7 +113,7 @@ class _MediaSkeletonState extends State<MediaSkeleton> with SingleTickerProvider
         blendMode: BlendMode.srcATop,
         shaderCallback: (rect) => LinearGradient(begin: Alignment(-3 + 6 * _controller.value, -0.3),
           end: Alignment(-1 + 6 * _controller.value, 0.3),
-          colors: const [fill, Color(0xFF353B50), fill]).createShader(rect),
+          colors: [fill, highlight, fill]).createShader(rect),
         child: blocks,
       )),
     )));

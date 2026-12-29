@@ -60,7 +60,12 @@ class _GlassDockState extends State<GlassDock> {
                   child: InkWell(excludeFromSemantics: true, borderRadius: BorderRadius.circular(26),
                     onTap: () { if (i != widget.currentIndex) { HapticFeedback.selectionClick(); widget.onChanged(i); } },
                     child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                      Icon(widget.items[i].$1, size: 22, color: i == index ? p.accentLight : p.ink2),
+                      AnimatedScale(
+                        scale: !animate ? 1.0 : (dragIndex == i ? 1.16 : (i == index ? 1.06 : 1.0)),
+                        duration: dragIndex != null ? const Duration(milliseconds: 60) : LumiDesign.quick,
+                        curve: Curves.easeOutBack,
+                        child: Icon(widget.items[i].$1, size: 22, color: i == index ? p.accentLight : p.ink2),
+                      ),
                       const SizedBox(height: 3),
                       Text(widget.items[i].$2, maxLines: 1, overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 11, height: 1.1, fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,

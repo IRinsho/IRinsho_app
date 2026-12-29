@@ -7,6 +7,9 @@ abstract final class LumiDesign {
   static const cardRadius = 14.0;
   static const panelRadius = 20.0;
   static const controlRadius = 12.0;
+  static const desktopBreakpoint = 900.0;
+  static const maxContentWidth = 900.0;
+  static const dockBottomClearance = 114.0;
   static const quick = Duration(milliseconds: 140);
   static const standard = Duration(milliseconds: 220);
   static const transition = Duration(milliseconds: 300);

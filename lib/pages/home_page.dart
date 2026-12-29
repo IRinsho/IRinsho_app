@@ -7,6 +7,7 @@ import '../data/viewing_store.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import '../widgets/bounce_tap.dart';
+import '../widgets/lumi_ui.dart';
 import 'notes_page.dart';
 import 'archive_videos_page.dart';
 import 'photo_viewer.dart';
@@ -72,9 +73,10 @@ class HomePage extends StatelessWidget {
       ),
       child: SafeArea(
         bottom: false,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 114),
-          children: [
+        child: LumiConstrainedBody(
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(20, 14, 20, lumiDockBottomPadding(context)),
+            children: [
             Row(
               children: [
                 Text(
@@ -171,12 +173,27 @@ class HomePage extends StatelessWidget {
                 _QuickChip(label: '影像', count: data.videos.length, p: p, spring: settings.springMotion, onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ArchiveVideosPage(data: data)))),
               ],
             ),
-            const SizedBox(height: 14),
-            TextButton.icon(
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            const SizedBox(height: 12),
+            LumiCard(
+              springMotion: settings.springMotion,
+              radius: 16,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
                 builder: (_) => ViewingSpacePage(archive: data, settings: settings),
               )),
-              icon: const Icon(Icons.auto_stories_rounded), label: const Text('打开观影空间'),
+              child: Row(
+                children: [
+                  Icon(Icons.auto_stories_rounded, color: p.accentLight, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '观影空间 · 手账与镜头书签',
+                      style: TextStyle(color: p.ink, fontSize: 14, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  Icon(Icons.chevron_right_rounded, size: 18, color: p.ink3),
+                ],
+              ),
             ),
             if (memories.isNotEmpty) ...[
               const SizedBox(height: 16),
@@ -191,9 +208,9 @@ class HomePage extends StatelessWidget {
                       borderRadius: BorderRadius.circular(16), border: Border.all(color: p.line)),
                     child: Row(children: [
                       ClipRRect(borderRadius: BorderRadius.circular(10), child: SizedBox(width: 48, height: 64,
-                        child: memory.image.isNotEmpty ? Image.network(memory.image, fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Icon(Icons.history_rounded, color: p.accentLight))
-                          : Icon(Icons.history_rounded, color: p.accentLight))),
+                        child: memory.image.isNotEmpty
+                            ? LumiNetworkImage(url: memory.image, cacheWidth: 160, fallbackIcon: Icons.history_rounded)
+                            : ColoredBox(color: p.panelElevated, child: Icon(Icons.history_rounded, color: p.accentLight)))),
                       const SizedBox(width: 10), Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Text(memory.title, maxLines: 2, overflow: TextOverflow.ellipsis,
@@ -305,13 +322,10 @@ class HomePage extends StatelessWidget {
                               borderRadius: BorderRadius.circular(16),
                               child: AspectRatio(
                                 aspectRatio: 16 / 10,
-                                child: Image.network(
-                                  data.site.resolveUrl(photo.src),
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => Container(
-                                    color: p.panel,
-                                    child: Icon(Icons.photo_outlined, color: p.ink3),
-                                  ),
+                                child: LumiNetworkImage(
+                                  url: data.site.resolveUrl(photo.src),
+                                  cacheWidth: 480,
+                                  fallbackIcon: Icons.photo_outlined,
                                 ),
                               ),
                             ),
@@ -323,6 +337,7 @@ class HomePage extends StatelessWidget {
               ),
             ],
           ],
+          ),
         ),
       ),
     );

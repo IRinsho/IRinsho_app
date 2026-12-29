@@ -4,7 +4,7 @@ import '../data/archive_models.dart';
 import '../data/update_service.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
-import '../widgets/bounce_tap.dart';
+import '../widgets/lumi_ui.dart';
 import 'settings_page.dart';
 import 'navigation_layout_page.dart';
 import 'viewing_space_page.dart';
@@ -42,9 +42,10 @@ class ProfilePage extends StatelessWidget {
       ),
       child: SafeArea(
         bottom: false,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 114),
-          children: [
+        child: LumiConstrainedBody(
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(20, 18, 20, lumiDockBottomPadding(context)),
+            children: [
             Text(
               '我的',
               style: TextStyle(fontSize: 28, color: p.ink, fontWeight: FontWeight.w700),
@@ -209,6 +210,7 @@ class ProfilePage extends StatelessWidget {
               ),
             ),
           ],
+          ),
         ),
       ),
     );
@@ -233,24 +235,18 @@ class _MiniStat extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Expanded(
-      child: BounceTap(
-        enabled: spring,
+      child: LumiCard(
+        springMotion: spring,
+        radius: 18,
+        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 14),
         onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 14),
-          decoration: BoxDecoration(
-            color: p.panel,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: p.line),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: p.ink)),
-              const SizedBox(height: 2),
-              Text(label, style: TextStyle(fontSize: 12, color: p.ink3)),
-            ],
-          ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: p.ink)),
+            const SizedBox(height: 2),
+            Text(label, style: TextStyle(fontSize: 12, color: p.ink3)),
+          ],
         ),
       ),
     );

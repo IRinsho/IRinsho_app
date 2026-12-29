@@ -7,6 +7,7 @@ import '../theme/ir_theme.dart';
 import '../widgets/bounce_tap.dart';
 import '../widgets/glass_update_dialog.dart';
 import '../widgets/liquid_glass.dart';
+import '../widgets/lumi_ui.dart';
 import 'anime_page.dart';
 import 'appearance_page.dart';
 
@@ -72,8 +73,9 @@ class _SettingsPageState extends State<SettingsPage> {
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: p.ink),
             ),
           ),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(18, 8, 18, 42),
+          body: LumiConstrainedBody(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(18, 8, 18, 42),
             children: [
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
@@ -664,6 +666,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               ],
             ],
+            ),
           ),
         );
       },

@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
 import 'artwork_accent.dart';
+import 'bounce_tap.dart';
+import 'lumi_ui.dart';
 
 class LumiFeatureArt extends StatelessWidget {
   final String url;
@@ -65,12 +67,10 @@ class LumiPosterCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = IrPalette.of(context);
-    return InkWell(onTap: onTap, borderRadius: BorderRadius.circular(LumiDesign.cardRadius),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    return BounceTap(onTap: onTap, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         AspectRatio(aspectRatio: 2 / 3, child: ClipRRect(borderRadius: BorderRadius.circular(LumiDesign.cardRadius),
           child: Stack(fit: StackFit.expand, children: [
-            Hero(tag: heroTag, child: Image.network(image, fit: BoxFit.cover, cacheWidth: 320,
-              errorBuilder: (_, __, ___) => ColoredBox(color: p.panelElevated, child: Icon(Icons.movie_outlined, color: p.ink3)))),
+            Hero(tag: heroTag, child: LumiNetworkImage(url: image, cacheWidth: 320, fallbackIcon: Icons.movie_outlined)),
             if (tag != null && tag!.isNotEmpty) Positioned(left: 6, bottom: 6, child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
               decoration: BoxDecoration(color: const Color(0xD9101114), borderRadius: BorderRadius.circular(6)),

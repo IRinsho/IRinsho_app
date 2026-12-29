@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/archive_models.dart';
 import '../state/app_settings.dart';
 import '../theme/ir_theme.dart';
-import '../widgets/bounce_tap.dart';
+import '../widgets/lumi_ui.dart';
 import '../widgets/modern_markdown.dart';
 
 class NotesPage extends StatefulWidget {
@@ -36,9 +36,10 @@ class _NotesPageState extends State<NotesPage> {
 
     return SafeArea(
       bottom: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+      child: LumiConstrainedBody(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
             child: Column(
@@ -98,76 +99,62 @@ class _NotesPageState extends State<NotesPage> {
                     child: Text('没有匹配的笔记', style: TextStyle(color: p.ink3)),
                   )
                 : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 114),
+                    padding: EdgeInsets.fromLTRB(20, 4, 20, lumiDockBottomPadding(context)),
                     itemCount: filtered.length,
                     separatorBuilder: (_, __) => const SizedBox(height: 10),
                     itemBuilder: (_, i) {
                       final note = filtered[i];
-                      return BounceTap(
-                        enabled: widget.settings.springMotion,
+                      return LumiCard(
+                        springMotion: widget.settings.springMotion,
+                        radius: 18,
+                        padding: const EdgeInsets.all(16),
+                        borderColor: note.pinned ? p.accentLight.withValues(alpha: 0.45) : p.line,
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute(
                             builder: (_) => NoteDetailPage(note: note, settings: widget.settings),
                           ),
                         ),
-                        child: Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: p.panel,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(
-                              color: note.pinned ? p.accentLight.withValues(alpha: 0.45) : p.line,
-                            ),
-                            boxShadow: [
-                              if (!p.isDark)
-                                const BoxShadow(
-                                  color: Color(0x0A141428),
-                                  blurRadius: 14,
-                                  offset: Offset(0, 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  '${note.category}  ·  ${note.date}',
+                                  style: TextStyle(fontSize: 11.5, color: p.accentLight, fontWeight: FontWeight.w500),
                                 ),
-                            ],
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Text(
-                                    '${note.category}  ·  ${note.date}',
-                                    style: TextStyle(fontSize: 11.5, color: p.accentLight, fontWeight: FontWeight.w500),
-                                  ),
-                                  if (note.pinned) ...[
-                                    const SizedBox(width: 8),
-                                    Text('置顶', style: TextStyle(fontSize: 11, color: p.ink2)),
-                                  ],
+                                if (note.pinned) ...[
+                                  const SizedBox(width: 8),
+                                  Text('置顶', style: TextStyle(fontSize: 11, color: p.ink2)),
                                 ],
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              note.title,
+                              style: TextStyle(
+                                fontSize: 16.5,
+                                fontWeight: FontWeight.w600,
+                                color: p.ink,
                               ),
+                            ),
+                            if (note.summary.isNotEmpty) ...[
                               const SizedBox(height: 6),
                               Text(
-                                note.title,
-                                style: TextStyle(
-                                  fontSize: 16.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: p.ink,
-                                ),
+                                note.summary,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 13, height: 1.5, color: p.ink2),
                               ),
-                              if (note.summary.isNotEmpty) ...[
-                                const SizedBox(height: 6),
-                                Text(
-                                  note.summary,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 13, height: 1.5, color: p.ink2),
-                                ),
-                              ],
                             ],
-                          ),
+                          ],
                         ),
                       );
                     },
                   ),
           ),
         ],
+        ),
       ),
     );
   }
